@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bodycraft-oss"
+version = "0.0.1"
+description = "Multi-path retrieval over technical document corpora, with measured rather than guessed scoring weights"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+# The pipeline runs offline without these. A real embedding model is opt-in.
+vector = ["sentence-transformers>=3.0"]
+cjk = ["jieba>=0.42"]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
