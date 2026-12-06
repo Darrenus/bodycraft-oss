@@ -4,6 +4,10 @@ One file holds everything: chunk text and its FTS5 mirror, the section index, th
 entity tables that back the graph path, and the search log that later becomes the
 evaluation set.
 
+Full text uses SQLite's ``trigram`` tokenizer (SQLite 3.34 or later) so that Chinese
+and mixed-script text can be searched by substring; see ``fts.py`` for why and for
+the fallback used for terms shorter than three characters.
+
 The search log deliberately stores *features only* — file ids, per-path match
 rates, scores, which paths hit — and never chunk text or model output. A row is a
 couple of kilobytes, so logging every search stays cheap, and the log can be shared
@@ -42,11 +46,13 @@ CREATE TABLE IF NOT EXISTS file_chunks (
 CREATE INDEX IF NOT EXISTS idx_chunks_file ON file_chunks(file_id);
 
 -- FTS5 mirror of chunk_text. External-content keeps one copy of the text.
+-- trigram, not unicode61: unicode61 treats an unbroken run of Chinese characters as a
+-- single token, so a word inside a sentence could never be found.
 CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(
     chunk_text,
     content = 'file_chunks',
     content_rowid = 'chunk_id',
-    tokenize = 'unicode61'
+    tokenize = 'trigram'
 );
 CREATE TRIGGER IF NOT EXISTS chunk_fts_ai AFTER INSERT ON file_chunks BEGIN
     INSERT INTO chunk_fts(rowid, chunk_text) VALUES (new.chunk_id, new.chunk_text);
@@ -101,8 +107,16 @@ CREATE INDEX IF NOT EXISTS idx_search_log_query ON search_log(query);
 """
 
 
+# The trigram tokenizer arrived in SQLite 3.34.0.
+MIN_SQLITE = (3, 34, 0)
+
+
 def connect(db_path: str | Path) -> sqlite3.Connection:
     """Open the index, creating the schema if it does not exist yet."""
+    if sqlite3.sqlite_version_info < MIN_SQLITE:
+        raise RuntimeError(
+            f"SQLite {sqlite3.sqlite_version} is too old: the trigram tokenizer needs 3.34.0 or later"
+        )
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
