@@ -3,6 +3,9 @@
     bodycraft index CORPUS_DIR --db index.db
     bodycraft search "如何配置 Pod 的资源限制" --db index.db
     bodycraft search --db index.db          # one query per line from stdin, or a prompt
+    bodycraft labels eval/k8s-zh/questions.md --db index.db   # check a label file
+    bodycraft split eval/k8s-zh/questions.md --out eval/k8s-zh/split.json --seed N
+    bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split.json --db index.db
 
 In the prompt mode the weights file is re-read whenever it changes, so the effect of a
 weight edit shows up on the next query.
@@ -12,12 +15,28 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import List, Optional, Sequence, TextIO
 
+from .config import load_config
+from .evaluate import (
+    HALVES,
+    UNIT_SHARE_GRID,
+    SplitError,
+    check_split,
+    evaluate,
+    load_split,
+    make_split,
+    parse_unit_shares,
+    render_report,
+    save_split,
+)
 from .fts import like_pattern
 from .ingest import DEFAULT_MAX_CHUNK_CHARS, ingest_corpus
+from .labels import LabelFileError, confirmed, load_labels, unknown_paths
 from .schema import connect
 from .search import SearchResult, Searcher
 
@@ -142,6 +161,109 @@ def _cmd_search(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
     return 0
 
 
+def _cmd_labels(args: argparse.Namespace, out: TextIO) -> int:
+    try:
+        questions = load_labels(args.file)
+    except LabelFileError as error:
+        out.write(f"{args.file}: {len(error.problems)} problem(s)\n")
+        out.write("".join(f"  {p}\n" for p in error.problems))
+        return 1
+    done = confirmed(questions)
+    out.write(f"{len(questions)} questions, {len(done)} confirmed\n")
+    totals, ticked = Counter(q.qtype for q in questions), Counter(q.qtype for q in done)
+    for qtype, count in totals.most_common():
+        out.write(f"  {qtype:<13}{count:3d}  ({ticked[qtype]} confirmed)\n")
+    gains = [g for q in questions for g in q.gains.values()]
+    out.write(f"{len(gains)} judgements: {gains.count(2.0)} graded 2, {gains.count(1.0)} graded 1\n")
+    if args.db:
+        if not Path(args.db).exists():
+            out.write(f"no index at {args.db}\n")
+            return 2
+        with connect(args.db) as conn:
+            missing = unknown_paths(conn, questions)
+        for qid, path in missing:
+            out.write(f"  {qid}: {path} is not in the index\n")
+        if missing:
+            return 1
+        out.write("every labelled path is in the index\n")
+    return 0
+
+
+def _load_or_report(path: str, out: TextIO):
+    try:
+        return load_labels(path)
+    except LabelFileError as error:
+        out.write(f"{path}: {len(error.problems)} problem(s); run `bodycraft labels {path}`\n")
+        return None
+
+
+def _cmd_split(args: argparse.Namespace, out: TextIO) -> int:
+    questions = _load_or_report(args.file, out)
+    if questions is None:
+        return 1
+    if not confirmed(questions):
+        out.write("no confirmed questions to split\n")
+        return 1
+    try:
+        split = make_split(questions, args.seed, [group.split(",") for group in args.together])
+    except ValueError as error:
+        out.write(f"--together: {error}\n")
+        return 2
+    try:
+        save_split(args.out, split)
+    except FileExistsError:
+        out.write(f"{args.out} already exists; a split is made once and never replaced\n")
+        return 1
+    out.write(
+        f"split {sum(len(ids) for ids in split.halves.values())} confirmed questions with seed {args.seed}: "
+        + ", ".join(f"{half} {len(split.halves[half])}" for half in HALVES)
+        + f"; labels digest {split.labels_digest} -> {args.out}\n"
+    )
+    return 0
+
+
+def _shown_path(path: str) -> str:
+    """A path for a report that may be published: relative if it can be, never absolute."""
+    relative = os.path.relpath(path)
+    return Path(path).name if relative.startswith("..") or os.path.isabs(relative) else relative
+
+
+def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
+    for path, what in ((args.db, "index"), (args.config, "weights file"), (args.split, "split file")):
+        if not Path(path).exists():
+            out.write(f"no {what} at {path}\n")
+            return 2
+    questions = _load_or_report(args.file, out)
+    if questions is None:
+        return 1
+    split = load_split(args.split)
+    try:
+        check_split(split, questions)
+    except SplitError as error:
+        out.write(f"{error}\n")
+        return 1
+    config = load_config(args.config)
+    try:
+        shares = parse_unit_shares(args.unit_share, config.params["unit_share"])
+    except ValueError as error:
+        out.write(f"--unit-share: {error}\n")
+        return 2
+    chosen = set(split.halves[args.half])
+    half = [q for q in questions if q.qid in chosen]
+    with connect(args.db) as conn:
+        n_files = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+        runs = evaluate(conn, half, config, shares)
+    sources = {
+        "labels": _shown_path(args.file),
+        "split": _shown_path(args.split),
+        "db": _shown_path(args.db),
+        "config": _shown_path(args.config),
+        "files": str(n_files),
+    }
+    out.write(render_report(runs, half, half=args.half, split=split, config=config, sources=sources, detail=args.detail))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="bodycraft", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -158,6 +280,35 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--top", type=int, default=10, help="results to show (default: 10)")
     search.add_argument("--no-log", action="store_true", help="do not write this search to search_log")
     search.add_argument("--json", action="store_true", help="one JSON object per query")
+
+    labels = sub.add_parser("labels", help="check a label file, and its paths against an index")
+    labels.add_argument("file", help="label file, e.g. eval/k8s-zh/questions.md")
+    labels.add_argument("--db", help="index to check the labelled paths against")
+
+    split = sub.add_parser("split", help="split the confirmed questions into tuning and held-out halves, once")
+    split.add_argument("file", help="label file")
+    split.add_argument("--out", required=True, help="split file to create; an existing file is never replaced")
+    split.add_argument("--seed", type=int, required=True, help="drawn once, before any evaluation")
+    split.add_argument(
+        "--together",
+        action="append",
+        default=[],
+        metavar="ID,ID",
+        help="questions asking the same thing in other words; kept in one half (repeatable)",
+    )
+
+    ev = sub.add_parser("eval", help="compare ranking systems on one half of a labelled question set")
+    ev.add_argument("file", help="label file")
+    ev.add_argument("--split", required=True, help="split file made by `bodycraft split`")
+    ev.add_argument("--half", choices=HALVES, default="tuning", help="which half to run (default: tuning)")
+    ev.add_argument("--db", default="index.db", help="index file (default: index.db)")
+    ev.add_argument("--config", default=str(DEFAULT_CONFIG), help="weights file")
+    ev.add_argument(
+        "--unit-share",
+        default=",".join(f"{v:g}" for v in UNIT_SHARE_GRID),
+        help="comma-separated values to try; the configured value is always included",
+    )
+    ev.add_argument("--detail", action="store_true", help="add the rank of the first relevant page per question")
     return parser
 
 
@@ -165,4 +316,10 @@ def main(argv: Optional[List[str]] = None, out: TextIO = sys.stdout, stdin: Text
     args = build_parser().parse_args(argv)
     if args.command == "index":
         return _cmd_index(args, out)
+    if args.command == "labels":
+        return _cmd_labels(args, out)
+    if args.command == "split":
+        return _cmd_split(args, out)
+    if args.command == "eval":
+        return _cmd_eval(args, out)
     return _cmd_search(args, out, stdin)

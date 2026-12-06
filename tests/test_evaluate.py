@@ -1,0 +1,148 @@
+import pytest
+
+from bodycraft.config import DIMENSIONS, load_config
+from bodycraft.evaluate import (
+    RRF_K,
+    SplitError,
+    best_share,
+    check_split,
+    evaluate,
+    first_relevant,
+    load_split,
+    make_split,
+    parse_unit_shares,
+    rank_by_path,
+    rrf,
+    save_split,
+)
+from bodycraft.labels import LabelledQuestion, labels_digest, parse_labels
+from bodycraft.retrieve import FileMatch
+
+from conftest import REPO_CONFIG
+
+
+def question(qid, qtype="term", confirmed=True, gains=None, text="Pod？"):
+    return LabelledQuestion(qid, qtype, text, confirmed, gains or {"a.md": 2.0})
+
+
+def match(path, **rates):
+    return FileMatch(0, path, {dim: rates.get(dim, 0.0) for dim in DIMENSIONS})
+
+
+def test_split_is_stratified_disjoint_and_repeatable():
+    questions = (
+        [question(f"t{i}", "term") for i in range(5)]
+        + [question(f"h{i}", "howto") for i in range(4)]
+        + [question("draft", "howto", confirmed=False)]
+    )
+    split = make_split(questions, seed=7)
+    tuning, heldout = split.halves["tuning"], split.halves["heldout"]
+    assert sorted(tuning + heldout) == sorted(q.qid for q in questions if q.confirmed)
+    assert not set(tuning) & set(heldout)
+    assert sum(q.startswith("h") for q in tuning) == 2
+    assert sum(q.startswith("t") for q in tuning) in (2, 3)
+    assert make_split(questions, seed=7) == split
+
+
+def test_odd_sized_types_tip_to_alternate_halves():
+    questions = [question(f"a{i}", "term") for i in range(3)] + [question(f"b{i}", "howto") for i in range(3)]
+    split = make_split(questions, seed=1)
+    assert len(split.halves["tuning"]) == len(split.halves["heldout"]) == 3
+
+
+def test_groups_stay_in_one_half_and_types_stay_balanced():
+    questions = [question(f"h{i}", "howto") for i in range(6)] + [question(f"p{i}", "paraphrase") for i in range(6)]
+    split = make_split(questions, seed=2, together=[["h0", "p0"], ["h1", "p1"]])
+    for group in (["h0", "p0"], ["h1", "p1"]):
+        assert any(set(group) <= set(ids) for ids in split.halves.values())
+    for ids in split.halves.values():
+        assert sum(q.startswith("h") for q in ids) == 3 and sum(q.startswith("p") for q in ids) == 3
+    assert split.together == [["h0", "p0"], ["h1", "p1"]]
+
+
+def test_groups_must_name_distinct_confirmed_questions():
+    questions = [question("a"), question("b"), question("c", confirmed=False)]
+    with pytest.raises(ValueError, match="not confirmed"):
+        make_split(questions, seed=1, together=[["a", "c"]])
+    with pytest.raises(ValueError, match="more than one group"):
+        make_split(questions, seed=1, together=[["a", "b"], ["b", "a"]])
+
+
+def test_digest_covers_confirmed_labels_only():
+    text = (
+        "# header\n## q01 · term · [x] confirmed\n持久卷？\n- 2 a.md 标题\n"
+        "## q02 · term · [ ] confirmed\n草稿？\n- 1 b.md\n"
+    )
+    base = labels_digest(parse_labels(text))
+    assert labels_digest(parse_labels(text.replace("# header", "# other").replace("标题", "别的"))) == base
+    assert labels_digest(parse_labels(text.replace("草稿？", "改过的草稿？"))) == base
+    assert labels_digest(parse_labels(text.replace("- 2 a.md", "- 1 a.md"))) != base
+    assert labels_digest(parse_labels(text.replace("持久卷？", "持久卷是什么？"))) != base
+    assert labels_digest(parse_labels(text.replace("[ ] confirmed", "[x] confirmed"))) != base
+
+
+def test_split_file_is_made_once_and_tied_to_the_labels(tmp_path):
+    questions = [question("q01"), question("q02")]
+    path = tmp_path / "split.json"
+    split = make_split(questions, seed=3, together=[["q01", "q02"]])
+    save_split(path, split)
+    with pytest.raises(FileExistsError):
+        save_split(path, split)
+    loaded = load_split(path)
+    assert loaded == split
+    check_split(loaded, questions)
+    with pytest.raises(SplitError, match="frozen"):
+        check_split(loaded, [question("q01", gains={"b.md": 2.0}), question("q02")])
+
+
+def test_rank_by_path_drops_misses_and_breaks_ties_by_path():
+    matches = [match("b.md", fts=0.5), match("a.md", fts=0.5), match("c.md", fts=0.9), match("d.md", section=1.0)]
+    assert rank_by_path(matches, "fts") == [("c.md", 0.9), ("a.md", 0.5), ("b.md", 0.5)]
+
+
+def test_rrf_rewards_files_that_several_paths_agree_on():
+    fused = rrf([[("a.md", 1.0), ("b.md", 0.5)], [("b.md", 1.0), ("c.md", 0.5)]])
+    assert [path for path, _ in fused] == ["b.md", "a.md", "c.md"]
+    assert fused[0][1] == pytest.approx(1 / (RRF_K + 2) + 1 / (RRF_K + 1))
+
+
+def test_first_relevant_rank():
+    ranking = [("x.md", 3.0), ("a.md", 2.0), ("b.md", 1.0)]
+    assert first_relevant(ranking, {"b.md": 1.0, "a.md": 2.0}) == 2
+    assert first_relevant(ranking, {"z.md": 2.0}) is None
+
+
+def test_unit_share_values_always_include_the_configured_one():
+    assert parse_unit_shares("0,1", 0.5) == [0.0, 0.5, 1.0]
+    with pytest.raises(ValueError):
+        parse_unit_shares("1.5", 0.5)
+
+
+def test_evaluate_on_the_fixture_corpus(indexed):
+    questions = [
+        question("q1", text="持久卷的访问模式", gains={"concepts/storage/持久卷.md": 2.0}),
+        question("q2", "identifier", text="maxSurge", gains={"concepts/workloads/deployment.md": 2.0}),
+    ]
+    config = load_config(REPO_CONFIG)
+    runs = evaluate(indexed, questions, config, unit_shares=(0.0, 1.0))
+    labels = [run.label for run in runs]
+    assert labels[:2] == ["file_name", "file_path"]
+    assert labels[2:4] == ["section u=0", "section u=1"]
+    assert labels[-1] == "weights u=1"
+
+    weights = next(r for r in runs if r.system == "weights" and r.unit_share == 0.0)
+    assert weights.first_hit == {"q1": 1, "q2": 1}
+    assert weights.mean()["ndcg@10"] == pytest.approx(1.0)
+    name = next(r for r in runs if r.system == "file_name")
+    assert name.first_hit["q2"] is None  # "maxSurge" is in no file name
+    assert best_share(runs, "weights", 0.5, ["q1", "q2"]) == 0.0  # tied: neither is configured, lower wins
+
+
+def test_wins_ties_losses_compare_question_by_question():
+    from bodycraft.evaluate import SystemRun, wins_ties_losses
+
+    a, b = SystemRun("a", None), SystemRun("b", None)
+    for qid, x, y in (("q1", 1.0, 0.5), ("q2", 0.3, 0.3), ("q3", 0.0, 0.2), ("q4", 0.0, 0.1)):
+        a.per_question[qid] = {"ndcg@10": x}
+        b.per_question[qid] = {"ndcg@10": y}
+    assert wins_ties_losses(a, b, ["q1", "q2", "q3", "q4"]) == (1, 1, 2)

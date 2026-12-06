@@ -1,0 +1,381 @@
+"""Run a labelled question set against the index and compare ranking systems.
+
+**Tuning and held-out halves.** The confirmed questions (``labels.py``) are split once
+into two halves, stratified by question type. Settings are chosen by looking at the
+tuning half only; the held-out half is run to report them, and nothing is chosen from
+its numbers. Questions that ask for the same thing in different words are kept in the
+same half, so a setting chosen on one wording is not scored on the other. The split
+is saved to a file together with the fingerprint of the labels it was made from. That file is never overwritten, and evaluation refuses to run when
+the labels no longer match it: labels are frozen before any result is seen, because a
+label edited after seeing results is fitted to them. For the same reason the seed is
+drawn once; re-drawing it until the halves look favourable would defeat the split.
+
+**Systems.**
+
+- ``file_name``, ``file_path``, ``section``, ``fts``: one retrieval path alone, files
+  ranked by that path's match rate.
+- ``rrf``: reciprocal rank fusion of those four rankings (Cormack, Clarke and
+  Büttcher, 2009), the usual baseline for combining rankers without weights: each
+  file scores the sum over paths of ``1 / (60 + rank)``.
+- ``weights``: the configured profiles and max-merge from ``score.py``, which is what
+  ``bodycraft search`` ranks by.
+
+``section``, ``fts``, ``rrf`` and ``weights`` depend on ``unit_share`` and are run at
+every value asked for. ``file_name`` and ``file_path`` do not, and are run once.
+
+**Metrics.** NDCG@10 with graded gains is the objective; MRR, Hit@1, Hit@10 and
+Precision@10 are tripwires (``metrics.py``). Ties are broken by path, as the scorer
+does. A single path ties often, because a short query yields few distinct rates, so
+``ties@1`` counts the questions whose first place was shared: where it is high, Hit@1
+and MRR partly measure the alphabet.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import random
+import sqlite3
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+
+from .config import PARAMS, WeightConfig
+from .labels import LabelledQuestion, confirmed, labels_digest
+from .metrics import hit_at_k, mean_metrics, mrr, ndcg, precision_at_k
+from .query import analyze_query
+from .retrieve import LITERAL_PATHS, FileMatch, retrieve
+from .score import score_files
+
+RRF_K = 60
+CUTOFF = 10
+UNIT_SHARE_GRID = (0.0, 0.25, 0.5, 0.75, 1.0)
+SHARE_FREE = ("file_name", "file_path")  # paths whose rates do not depend on unit_share
+SYSTEMS = LITERAL_PATHS + ("rrf", "weights")
+HALVES = ("tuning", "heldout")
+METRICS = ("ndcg@10", "mrr", "hit@1", "hit@10", "p@10")
+
+Ranking = List[Tuple[str, float]]  # (rel_path, score), best first
+
+
+# --- the split -------------------------------------------------------------------
+
+
+class SplitError(ValueError):
+    """The split file does not belong to these labels."""
+
+
+@dataclass
+class Split:
+    seed: int
+    labels_digest: str
+    halves: Dict[str, List[str]]  # half -> question ids, sorted
+    together: List[List[str]] = field(default_factory=list)  # groups kept in one half
+
+
+def make_split(
+    questions: Iterable[LabelledQuestion], seed: int, together: Iterable[Iterable[str]] = ()
+) -> Split:
+    """Split the confirmed questions into two halves, stratified by type.
+
+    Each group in ``together`` goes whole into the half that is smaller at that point.
+    The remaining questions are then dealt type by type, in an order shuffled by a
+    generator seeded with ``seed``, each to the half holding fewer questions of its
+    type; a tie goes to the smaller half, then to the tuning half.
+    """
+    questions = list(questions)
+    qtype = {q.qid: q.qtype for q in confirmed(questions)}
+    groups = sorted(sorted(set(group)) for group in together)
+    seen: Set[str] = set()
+    for group in groups:
+        unknown = [qid for qid in group if qid not in qtype]
+        if unknown:
+            raise ValueError(f"cannot keep {unknown} together: not confirmed questions")
+        if seen & set(group):
+            raise ValueError(f"{sorted(seen & set(group))} appear in more than one group")
+        seen.update(group)
+
+    rng = random.Random(seed)
+    halves: Dict[str, List[str]] = {half: [] for half in HALVES}
+    order = list(groups)
+    rng.shuffle(order)
+    for group in order:
+        smaller = min(HALVES, key=lambda h: (len(halves[h]), HALVES.index(h)))
+        halves[smaller].extend(group)
+
+    by_type: Dict[str, List[str]] = defaultdict(list)
+    for qid, kind in qtype.items():
+        if qid not in seen:
+            by_type[kind].append(qid)
+    for kind in sorted(by_type):
+        ids = sorted(by_type[kind])
+        rng.shuffle(ids)
+        for qid in ids:
+            half = min(
+                HALVES,
+                key=lambda h: (sum(qtype[q] == kind for q in halves[h]), len(halves[h]), HALVES.index(h)),
+            )
+            halves[half].append(qid)
+    return Split(seed, labels_digest(questions), {h: sorted(ids) for h, ids in halves.items()}, groups)
+
+
+def save_split(path: str | Path, split: Split) -> None:
+    """Write the split. Refuses to replace an existing file: a split is made once."""
+    payload = {
+        "_note": "Made once, before any evaluation ran. Do not edit or re-draw; see evaluate.py.",
+        "seed": split.seed,
+        "labels_digest": split.labels_digest,
+        "together": split.together,
+        **split.halves,
+    }
+    with open(path, "x", encoding="utf-8") as handle:  # "x" fails if the file exists
+        json.dump(payload, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+def load_split(path: str | Path) -> Split:
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    return Split(
+        int(raw["seed"]),
+        str(raw["labels_digest"]),
+        {half: list(raw[half]) for half in HALVES},
+        [list(group) for group in raw.get("together", [])],
+    )
+
+
+def check_split(split: Split, questions: Iterable[LabelledQuestion]) -> None:
+    """Raise ``SplitError`` unless the confirmed labels are exactly those the split was made from."""
+    current = labels_digest(questions)
+    if current != split.labels_digest:
+        raise SplitError(
+            f"the confirmed labels have changed since the split was made "
+            f"(split {split.labels_digest}, labels now {current}); labels are frozen once split"
+        )
+
+
+# --- rankings --------------------------------------------------------------------
+
+
+def rank_by_path(matches: Iterable[FileMatch], dim: str) -> Ranking:
+    """Files the path ``dim`` hit, by its match rate; ties broken by path."""
+    hits = [(m.rel_path, m.rates[dim]) for m in matches if m.rates.get(dim, 0.0) > 0.0]
+    return sorted(hits, key=lambda hit: (-hit[1], hit[0]))
+
+
+def rrf(rankings: Iterable[Ranking], k: int = RRF_K) -> Ranking:
+    """Reciprocal rank fusion: each file scores the sum of ``1 / (k + rank)`` over rankings."""
+    scores: Dict[str, float] = defaultdict(float)
+    for ranking in rankings:
+        for position, (path, _) in enumerate(ranking, start=1):
+            scores[path] += 1.0 / (k + position)
+    return sorted(scores.items(), key=lambda hit: (-hit[1], hit[0]))
+
+
+def first_relevant(ranking: Ranking, gains: Mapping[str, float]) -> Optional[int]:
+    """1-based rank of the first relevant file, or None if none was retrieved."""
+    for position, (path, _) in enumerate(ranking, start=1):
+        if gains.get(path, 0.0) > 0.0:
+            return position
+    return None
+
+
+def _tied_at_first(ranking: Ranking) -> bool:
+    return len(ranking) > 1 and math.isclose(ranking[0][1], ranking[1][1], rel_tol=1e-9, abs_tol=1e-12)
+
+
+def question_metrics(ranking: Ranking, gains: Mapping[str, float]) -> Dict[str, float]:
+    paths = [path for path, _ in ranking]
+    return {
+        "ndcg@10": ndcg(paths, gains, CUTOFF),
+        "mrr": mrr(paths, gains),
+        "hit@1": hit_at_k(paths, gains, 1),
+        "hit@10": hit_at_k(paths, gains, CUTOFF),
+        "p@10": precision_at_k(paths, gains, CUTOFF),
+    }
+
+
+# --- running ---------------------------------------------------------------------
+
+
+@dataclass
+class SystemRun:
+    system: str
+    unit_share: Optional[float]  # None for systems that do not depend on it
+    per_question: Dict[str, Dict[str, float]] = field(default_factory=dict)
+    first_hit: Dict[str, Optional[int]] = field(default_factory=dict)
+    tied: Set[str] = field(default_factory=set)  # questions whose first place was shared
+
+    @property
+    def label(self) -> str:
+        return self.system if self.unit_share is None else f"{self.system} u={self.unit_share:g}"
+
+    def mean(self, qids: Optional[Iterable[str]] = None) -> Dict[str, float]:
+        chosen = self.per_question if qids is None else {q: self.per_question[q] for q in qids}
+        return mean_metrics(chosen.values())
+
+
+def evaluate(
+    conn: sqlite3.Connection,
+    questions: Sequence[LabelledQuestion],
+    config: WeightConfig,
+    unit_shares: Sequence[float] = UNIT_SHARE_GRID,
+) -> List[SystemRun]:
+    """Every system on every question, ordered by system and then ``unit_share``.
+
+    Searches are not logged: an evaluation is not usage.
+    """
+    runs: Dict[Tuple[str, Optional[float]], SystemRun] = {}
+
+    def record(system: str, share: Optional[float], q: LabelledQuestion, ranking: Ranking) -> None:
+        run = runs.setdefault((system, share), SystemRun(system, share))
+        run.per_question[q.qid] = question_metrics(ranking, q.gains)
+        run.first_hit[q.qid] = first_relevant(ranking, q.gains)
+        if _tied_at_first(ranking):
+            run.tied.add(q.qid)
+
+    analyzed = {q.qid: analyze_query(q.question) for q in questions}
+    for i, share in enumerate(unit_shares):
+        for q in questions:
+            terms = analyzed[q.qid]
+            _, matches = retrieve(conn, terms.terms, terms.pieces, unit_share=share)
+            by_path = {dim: rank_by_path(matches, dim) for dim in LITERAL_PATHS}
+            for dim in LITERAL_PATHS:
+                if dim not in SHARE_FREE:
+                    record(dim, share, q, by_path[dim])
+                elif i == 0:
+                    record(dim, None, q, by_path[dim])
+            record("rrf", share, q, rrf(by_path.values()))
+            record("weights", share, q, [(f.rel_path, f.score) for f in score_files(matches, config)])
+
+    order = {system: n for n, system in enumerate(SYSTEMS)}
+    return sorted(runs.values(), key=lambda r: (order[r.system], -1.0 if r.unit_share is None else r.unit_share))
+
+
+def parse_unit_shares(text: str, configured: float) -> List[float]:
+    """``"0,0.5,1"`` -> sorted values, always including the configured one."""
+    low, high, _ = PARAMS["unit_share"]
+    values = {configured}
+    for part in text.split(","):
+        if part.strip():
+            value = float(part)
+            if not low <= value <= high:
+                raise ValueError(f"unit_share {value} is outside [{low}, {high}]")
+            values.add(value)
+    return sorted(values)
+
+
+def best_share(runs: Iterable[SystemRun], system: str, configured: float, qids: Iterable[str]) -> Optional[float]:
+    """The ``unit_share`` with the highest mean NDCG@10 on ``qids``; ties go to the configured value, then the lower."""
+    qids = list(qids)
+    candidates = [r for r in runs if r.system == system and r.unit_share is not None]
+    if not candidates:
+        return None
+    best = max(candidates, key=lambda r: (round(r.mean(qids)["ndcg@10"], 9), r.unit_share == configured, -r.unit_share))
+    return best.unit_share
+
+
+# --- the report ------------------------------------------------------------------
+
+
+def wins_ties_losses(run: SystemRun, reference: SystemRun, qids: Iterable[str]) -> Tuple[int, int, int]:
+    """Per question, how often ``run`` scored a higher, equal or lower NDCG@10 than ``reference``."""
+    wins = ties = losses = 0
+    for qid in qids:
+        a, b = run.per_question[qid]["ndcg@10"], reference.per_question[qid]["ndcg@10"]
+        if math.isclose(a, b, abs_tol=1e-9):
+            ties += 1
+        elif a > b:
+            wins += 1
+        else:
+            losses += 1
+    return wins, ties, losses
+
+
+def _cell(run: SystemRun, qids: Sequence[str], qtypes: Mapping[str, str], qtype: str) -> str:
+    chosen = [q for q in qids if qtypes[q] == qtype]
+    return f"{run.mean(chosen)['ndcg@10']:.3f}" if chosen else "–"
+
+
+def render_report(
+    runs: Sequence[SystemRun],
+    questions: Sequence[LabelledQuestion],
+    *,
+    half: str,
+    split: Split,
+    config: WeightConfig,
+    sources: Mapping[str, str],
+    detail: bool = False,
+) -> str:
+    """A Markdown report of ``runs`` on the questions of ``half``."""
+    configured = config.params["unit_share"]
+    qids = [q.qid for q in questions]
+    qtypes = {q.qid: q.qtype for q in questions}
+    lines = [
+        f"# Evaluation: {half} half",
+        "",
+        f"- date: {datetime.now(timezone.utc).date().isoformat()}",
+        f"- labels: `{sources['labels']}`, digest `{split.labels_digest}`; {len(qids)} questions in this half",
+        f"- split: `{sources['split']}`, seed {split.seed}",
+        f"- index: `{sources['db']}`, {sources['files']} files",
+        f"- weights: `{sources['config']}`, digest `{config.digest}`; configured unit_share {configured:g}",
+        "",
+    ]
+    if half == "heldout":
+        lines += ["Held-out half: these are the numbers to report. Nothing is to be chosen from them.", ""]
+    lines += [
+        "NDCG@10 is the objective; MRR, Hit@1, Hit@10 and P@10 are tripwires. ties@1 counts "
+        "questions whose first place was shared and then broken by path. W/T/L compares each "
+        f"system's NDCG@10 question by question with the configured weights at unit_share {configured:g}: "
+        "on a few dozen questions, a gap in the means that rests on two or three questions is not a finding.",
+        "",
+        "| system | unit_share | NDCG@10 | MRR | Hit@1 | Hit@10 | P@10 | ties@1 | W/T/L |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    reference = next(r for r in runs if r.system == "weights" and r.unit_share == configured)
+    for run in runs:
+        m = run.mean(qids)
+        share = "–" if run.unit_share is None else f"{run.unit_share:g}"
+        tied = sum(1 for q in qids if q in run.tied)
+        wtl = "–" if run is reference else "/".join(str(n) for n in wins_ties_losses(run, reference, qids))
+        lines.append(
+            f"| {run.system} | {share} | {m['ndcg@10']:.3f} | {m['mrr']:.3f} | {m['hit@1']:.3f} "
+            f"| {m['hit@10']:.3f} | {m['p@10']:.3f} | {tied}/{len(qids)} | {wtl} |"
+        )
+
+    at_configured = [r for r in runs if r.unit_share in (None, configured)]
+    types = sorted(set(qtypes.values()))
+    counts = {t: sum(1 for q in qids if qtypes[q] == t) for t in types}
+    lines += [
+        "",
+        f"## NDCG@10 by question type (unit_share {configured:g})",
+        "",
+        "| system | " + " | ".join(f"{t} ({counts[t]})" for t in types) + " |",
+        "|---|" + "---|" * len(types),
+    ]
+    for run in at_configured:
+        lines.append(f"| {run.system} | " + " | ".join(_cell(run, qids, qtypes, t) for t in types) + " |")
+
+    if half == "tuning":
+        lines += ["", "## Best unit_share on this half", "", "Highest mean NDCG@10; a tie goes to the configured value.", ""]
+        for system in SYSTEMS:
+            share = best_share(runs, system, configured, qids)
+            if share is not None:
+                lines.append(f"- {system}: {share:g}")
+
+    if detail:
+        shown = [r for r in at_configured]
+        lines += [
+            "",
+            f"## Per question (unit_share {configured:g})",
+            "",
+            "Rank of the first relevant page; – means no relevant page was retrieved at all.",
+            "",
+            "| id | type | " + " | ".join(r.system for r in shown) + " | question |",
+            "|---|---|" + "---|" * len(shown) + "---|",
+        ]
+        for q in questions:
+            ranks = " | ".join("–" if r.first_hit[q.qid] is None else str(r.first_hit[q.qid]) for r in shown)
+            lines.append(f"| {q.qid} | {q.qtype} | {ranks} | {q.question} |")
+    return "\n".join(lines) + "\n"

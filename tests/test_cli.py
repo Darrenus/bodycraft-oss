@@ -45,3 +45,64 @@ def test_queries_from_stdin(tmp_path):
 def test_missing_index_is_reported(tmp_path):
     code, out = run("search", "Pod", "--db", str(tmp_path / "missing.db"))
     assert code == 2 and "no index" in out
+
+
+def test_labels_summary_and_path_check(tmp_path):
+    db = str(tmp_path / "index.db")
+    run("index", str(CORPUS), "--db", db)
+    good = tmp_path / "labels.md"
+    good.write_text("## q01 · term · [x] confirmed\n持久卷？\n- 2 concepts/storage/持久卷.md\n", encoding="utf-8")
+    code, out = run("labels", str(good), "--db", db)
+    assert code == 0 and "1 questions, 1 confirmed" in out and "every labelled path" in out
+
+    good.write_text("## q01 · term · [x] confirmed\n持久卷？\n- 2 nope.md\n", encoding="utf-8")
+    code, out = run("labels", str(good), "--db", db)
+    assert code == 1 and "nope.md is not in the index" in out
+
+
+def test_labels_format_problems_exit_nonzero(tmp_path):
+    bad = tmp_path / "labels.md"
+    bad.write_text("## q01 · term · [x] confirmed\n问题\n- two nope.md\n", encoding="utf-8")
+    code, out = run("labels", str(bad))
+    assert code == 1 and "problem" in out
+
+
+LABELS = (
+    "## q01 · term · [x] confirmed\n持久卷的访问模式\n- 2 concepts/storage/持久卷.md\n\n"
+    "## q02 · identifier · [x] confirmed\nmaxSurge\n- 2 concepts/workloads/deployment.md\n\n"
+    "## q03 · howto · [x] confirmed\n怎么限制容器的内存\n- 2 tasks/configure-memory-limits.md\n\n"
+    "## q04 · howto · [x] confirmed\n怎么限制容器的 CPU\n- 2 tasks/configure-cpu-limits.md\n"
+)
+
+
+def test_split_once_then_eval(tmp_path):
+    db = str(tmp_path / "index.db")
+    run("index", str(CORPUS), "--db", db)
+    labels, split = tmp_path / "labels.md", tmp_path / "split.json"
+    labels.write_text(LABELS, encoding="utf-8")
+
+    code, out = run("split", str(labels), "--out", str(split), "--seed", "5")
+    assert code == 0 and "split 4 confirmed questions with seed 5: tuning 2, heldout 2" in out
+    code, out = run("split", str(labels), "--out", str(split), "--seed", "6")
+    assert code == 1 and "never replaced" in out
+
+    code, out = run("eval", str(labels), "--split", str(split), "--db", db, "--unit-share", "0,1", "--detail")
+    assert code == 0
+    assert "# Evaluation: tuning half" in out and "2 questions in this half" in out
+    assert "| weights | 0.5 |" in out and "| file_name | – |" in out and "W/T/L" in out
+    assert str(tmp_path) not in out  # reports may be published: no absolute paths
+    assert "## Best unit_share on this half" in out and "## Per question" in out
+
+    code, out = run("eval", str(labels), "--split", str(split), "--db", db, "--half", "heldout")
+    assert code == 0 and "Nothing is to be chosen from them" in out and "Best unit_share" not in out
+
+
+def test_eval_refuses_labels_changed_after_the_split(tmp_path):
+    db = str(tmp_path / "index.db")
+    run("index", str(CORPUS), "--db", db)
+    labels, split = tmp_path / "labels.md", tmp_path / "split.json"
+    labels.write_text(LABELS, encoding="utf-8")
+    run("split", str(labels), "--out", str(split), "--seed", "5")
+    labels.write_text(LABELS.replace("- 2 tasks/configure-cpu-limits.md", "- 1 tasks/configure-cpu-limits.md"), encoding="utf-8")
+    code, out = run("eval", str(labels), "--split", str(split), "--db", db)
+    assert code == 1 and "labels are frozen once split" in out
