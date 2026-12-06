@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from bodycraft.config import DIMENSIONS, ConfigStore, load_config, parse_config
+from bodycraft.config import DIMENSIONS, PARAMS, ConfigStore, load_config, parse_config
 
 SHIPPED = Path(__file__).resolve().parent.parent / "config" / "strategy_weights.json"
 
@@ -97,3 +97,35 @@ def test_the_first_load_must_succeed(tmp_path):
     path.write_text("not json", encoding="utf-8")
     with pytest.raises(ValueError):
         ConfigStore(path)
+
+
+# --- auxiliary params ------------------------------------------------------------
+
+
+def _with_params(params):
+    raw = json.loads(SHIPPED.read_text(encoding="utf-8"))
+    raw["params"] = params
+    return raw
+
+
+def test_a_param_the_file_leaves_out_takes_its_default():
+    config = parse_config(_with_params({}))
+    assert config.params == {name: default for name, (_, _, default) in PARAMS.items()}
+
+
+def test_the_digest_covers_defaulted_params():
+    # Writing a param out at its default must not change what the digest says.
+    default = PARAMS["unit_share"][2]
+    assert parse_config(_with_params({})).digest == parse_config(_with_params({"unit_share": default})).digest
+    assert parse_config(_with_params({"unit_share": 0.9})).digest != parse_config(_with_params({})).digest
+
+
+def test_unknown_params_are_rejected():
+    with pytest.raises(ValueError, match="unknown"):
+        parse_config(_with_params({"unit_shar": 0.5}))
+
+
+@pytest.mark.parametrize("value", [-0.1, 1.5])
+def test_params_out_of_range_are_rejected(value):
+    with pytest.raises(ValueError, match="outside"):
+        parse_config(_with_params({"unit_share": value}))

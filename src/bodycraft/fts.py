@@ -28,7 +28,7 @@ def _fts_string(term: str) -> str:
     return '"' + term.replace('"', '""') + '"'
 
 
-def _like_pattern(term: str) -> str:
+def like_pattern(term: str) -> str:
     """A LIKE pattern matching ``term`` literally anywhere in the text."""
     escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return f"%{escaped}%"
@@ -56,6 +56,31 @@ def find_chunks(
     rows = conn.execute(
         "SELECT chunk_id FROM file_chunks WHERE chunk_text LIKE ? ESCAPE '\\' "
         "ORDER BY chunk_id LIMIT ?",
-        (_like_pattern(term), limit),
+        (like_pattern(term), limit),
     ).fetchall()
     return [(int(row[0]), None) for row in rows]
+
+
+def match_chunks(conn: sqlite3.Connection, term: str) -> List[Tuple[int, int]]:
+    """Every chunk whose text contains ``term``, as ``(chunk_id, file_id)`` pairs.
+
+    Unlike ``find_chunks`` this has no limit and no ranking: retrieval needs the
+    complete set, both to see which terms occur together in one chunk and to count
+    how many files a term occurs in.
+    """
+    term = term.strip()
+    if not term:
+        return []
+    if len(term) >= MIN_INDEXED_CHARS:
+        rows = conn.execute(
+            "SELECT fc.chunk_id, fc.file_id FROM chunk_fts "
+            "JOIN file_chunks AS fc ON fc.chunk_id = chunk_fts.rowid "
+            "WHERE chunk_fts MATCH ?",
+            (_fts_string(term),),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT chunk_id, file_id FROM file_chunks WHERE chunk_text LIKE ? ESCAPE '\\'",
+            (like_pattern(term),),
+        ).fetchall()
+    return [(int(row[0]), int(row[1])) for row in rows]

@@ -1,5 +1,5 @@
 {
-  "_note": "Starting values, set by hand and not yet tuned. Every profile's weights sum to 6.0 so that its scores stay comparable when the cross-strategy merge takes each file's maximum. A tuning run against a labelled evaluation set will replace these numbers. Auxiliary scoring parameters go in 'params' as the scorer is implemented, each starting at a value that has no effect.",
+  "_note": "Starting values, set by hand and not yet tuned. Every profile's weights sum to 6.0 so that its scores stay comparable when the cross-strategy merge takes each file's maximum. A tuning run against a labelled evaluation set will replace these numbers. 'params' holds auxiliary scoring parameters, named and range-checked in config.py; unit_share starts at the midpoint of its range, also untuned.",
   "profiles": {
     "precise": {
       "scores": { "file_name": 1.5, "file_path": 0.5, "section": 1.5, "fts": 1.5, "vector": 0.5, "graph": 0.5 }
@@ -14,5 +14,5 @@
       "scores": { "file_name": 1.0, "file_path": 1.0, "section": 1.0, "fts": 1.0, "vector": 1.0, "graph": 1.0 }
     }
   },
-  "params": {}
+  "params": { "unit_share": 0.5 }
 }

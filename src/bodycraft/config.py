@@ -5,6 +5,10 @@ data, never code. This module is the only reader of that file.
 
 - ``load_config`` parses and validates it, and fails loudly on a typo: a missing or
   misspelled dimension, a negative weight, a string where a number belongs.
+- Auxiliary parameters (``params``) are named in ``PARAMS`` with their allowed range
+  and default. An unknown name or a value out of range is an error; a parameter the
+  file leaves out takes its default, and the default is part of the config, so the
+  digest always describes what was actually used.
 - ``WeightConfig.digest`` is a short fingerprint of the weights alone. It goes into
   ``search_log.config_digest``, so every logged ranking can be traced back to the
   exact weights that produced it. Key order, whitespace and ``_note`` fields do not
@@ -28,6 +32,14 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 # The six per-file match dimensions. File name and path are one retrieval path but
 # are scored separately, because a hit in the name is far stronger evidence.
 DIMENSIONS = ("file_name", "file_path", "section", "fts", "vector", "graph")
+
+# Auxiliary scoring parameters: name -> (lowest, highest, default).
+PARAMS: Dict[str, Tuple[float, float, float]] = {
+    # How the section and full-text paths add up a file. 0 counts every term found
+    # anywhere in the file; 1 counts only the terms of its best single title or chunk.
+    # The default is the midpoint, not a tuned value.
+    "unit_share": (0.0, 1.0, 0.5),
+}
 
 
 @dataclass(frozen=True)
@@ -90,7 +102,16 @@ def parse_config(raw: Any) -> WeightConfig:
     params_raw = raw.get("params", {})
     if not isinstance(params_raw, dict):
         raise ValueError("config: 'params' must be an object")
-    params = {key: _number(value, f"params.{key}") for key, value in params_raw.items()}
+    unknown_params = [key for key in params_raw if key not in PARAMS]
+    if unknown_params:
+        raise ValueError(f"params: unknown {unknown_params}; known: {sorted(PARAMS)}")
+    params = {key: default for key, (_, _, default) in PARAMS.items()}
+    for key, value in params_raw.items():
+        number = _number(value, f"params.{key}")
+        low, high, _ = PARAMS[key]
+        if not low <= number <= high:
+            raise ValueError(f"params.{key}: {number} is outside [{low}, {high}]")
+        params[key] = number
 
     return WeightConfig(profiles=profiles, params=params)
 
