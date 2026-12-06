@@ -12,8 +12,8 @@ of intuition.
 > evaluation harness run end to end on a real corpus, from the command line. The vector and
 > entity-graph paths and the weight search are next. Every claim below is labelled either
 > **[design]** — intended behaviour, not yet built — or **[built]** — implemented and
-> covered by tests. The only relevance numbers so far come from the tuning half of a small
-> question set and were used to choose a setting; held-out numbers come next
+> covered by tests. Relevance numbers come from a 39-question set over a public corpus:
+> settings were chosen on one half, and the other half was run once to report them
 > (see [Evaluation](#evaluation)).
 
 > **Where the idea comes from.** This is a from-scratch re-implementation of the retrieval
@@ -140,32 +140,50 @@ the tuning half; the held-out half is run after the choices are committed.
 bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split.json --db data/k8s-zh.db --detail
 ```
 
-**Tuning half.** These numbers chose a setting; they are not the result. Full report:
+**Result: the held-out half (19 questions).** Run once, after the choices below were
+committed. Full report: [`eval/k8s-zh/results/heldout.md`](eval/k8s-zh/results/heldout.md).
+
+| system (`unit_share` chosen on the tuning half) | NDCG@10 | Hit@1 | Hit@10 | vs weights, per question (W/T/L) | sign test p |
+|---|---|---|---|---|---|
+| configured weights (0.5) | 0.620 | 0.53 | 1.00 | – | – |
+| reciprocal rank fusion of the four paths (0) | 0.534 | 0.42 | 0.84 | 5/1/13 | 0.10 |
+| full text alone (0.75) | 0.486 | 0.47 | 0.84 | 4/0/15 | 0.02 |
+| section titles alone (0.5) | 0.472 | 0.42 | 0.79 | 5/2/12 | 0.14 |
+| file name alone | 0.145 | 0.16 | 0.26 | 3/0/16 | 0.004 |
+| directory path alone | 0.017 | 0.05 | 0.05 | 0/0/19 | < 0.001 |
+
+The p values are two-sided sign tests on the wins and losses, ties left out. Five
+comparisons were made, so a p near 0.05 deserves caution.
+
+- **Combining the paths beats any single path.** Every single path loses to the configured
+  weights on at least 12 of the 19 questions. Against full text, file name and path alone
+  that is unlikely to be chance; against section titles alone (p = 0.14) it is suggestive.
+  With the weights, every held-out question has a relevant page in the top 10.
+- **Hand-set weights do not clearly beat rank fusion, which has no weights at all.** The
+  comparison fixed in advance favours the weights (5/1/13, p = 0.10). But the `unit_share`
+  chosen for fusion on the tuning half, 0, ahead of 0.5 there by 0.014, turned out to be its
+  worst value here; at 0.5 or 0.75, fusion against the weights is 7/4/8. A weight search
+  has to beat rank fusion to justify itself, and that is the bar it will be held to.
+- **One thing about `unit_share` replicated: counting terms anywhere in a file (0) is
+  worse.** It loses to 0.5 on 10 of 20 tuning questions and 14 of 19 held-out ones. Above 0
+  the halves disagree on which value is best, and neither can tell the values apart: on
+  held-out, 0.75 and 1 lead slightly (4/11/4 and 7/6/6 against 0.5). The shipped value stays
+  0.5, because nothing is chosen from held-out numbers.
+- **Paraphrases are lost when they share no words with the page.** NDCG@10 is 0.08 on the
+  four tuning paraphrases and 0.54 on the four held-out ones. "Can the number of instances
+  grow by itself when traffic jumps" puts the first relevant page 94th, where the same need
+  in the docs' words ranks it first; "a slow-starting app keeps being restarted by its
+  health check" shares a few words with the probe pages and finds them first. Literal paths
+  cannot bridge the first case; the vector path is meant to. Per-kind numbers on four
+  questions swing this much and are not findings.
+
+**How the setting was chosen: the tuning half (20 questions).** Full report:
 [`eval/k8s-zh/results/tuning-baseline.md`](eval/k8s-zh/results/tuning-baseline.md).
-
-| system (best `unit_share` on this half) | NDCG@10 | Hit@1 | Hit@10 | vs weights, per question (W/T/L) |
-|---|---|---|---|---|
-| configured weights (0.5) | 0.556 | 0.55 | 0.90 | – |
-| section titles alone (0.5) | 0.513 | 0.45 | 0.95 | 8/4/8 |
-| reciprocal rank fusion of the four paths (0) | 0.469 | 0.40 | 0.85 | 8/4/8 |
-| full text alone (0.75) | 0.358 | 0.20 | 0.80 | 2/4/14 |
-| file name alone | 0.169 | 0.25 | 0.30 | 1/3/16 |
-
-- `unit_share` stays at 0.5. At 0, counting every term anywhere in a file, the configured
-  weights lose to 0.5 on 10 questions and win on 2. Full text alone shares its first place
-  on 10 of 20 questions at either end of the range and on 3 to 6 in between: each pure way
-  of counting runs out of distinctions, and the blend separates files. Values from 0.25 to
-  0.75 cannot be told apart on 20 questions.
-- The configured weights lead section titles alone and rank fusion in the means, but win
-  and lose on equally many questions. That gap is not established.
-- Paraphrases fail. On the four paraphrase questions NDCG@10 is 0.08. Asked in the docs'
-  words, "how to autoscale replicas on CPU usage" finds the right page first; asked as
-  "can the number of instances grow by itself when traffic jumps", the first relevant page
-  is 94th. Literal paths cannot bridge that, which is what the vector path is for.
-
-**Held-out comparisons, fixed before running them:** the configured weights at 0.5 against
-section titles alone at 0.5, full text alone at 0.75, rank fusion at 0, file name alone and
-path alone.
+`unit_share` ran from 0 to 1 in steps of 0.25 for every system that depends on it. For the
+configured weights, 0 lost to 0.5 on 10 questions and won on 2, and 0.25 to 0.75 could not
+be told apart, so the midpoint was kept. The held-out comparisons were written into this
+README, at the best value on the tuning half for each system, before the held-out half
+was run (commit `90dc0f7`).
 
 ## Architecture
 
@@ -269,7 +287,7 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] A question set over the sample corpus, drafted by a model and checked by a person, split into tuning and held-out halves
 - [x] Evaluation harness: each path alone, reciprocal rank fusion, hand-set weights
 - [x] Choose `unit_share` on the tuning half (0.5 kept)
-- [ ] Report on the held-out half
+- [x] Report on the held-out half
 - [ ] Compare the bigram fallback with dictionary segmentation (jieba) on Chinese queries
 - [ ] Vector and entity-graph paths
 - [ ] Grid search, then a genetic algorithm with multi-run variance reporting
