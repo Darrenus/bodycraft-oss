@@ -8,9 +8,11 @@ of evidence. The hard question is not how to run them; it is how much to trust e
 This project answers that question with a search over a labelled evaluation set instead
 of intuition.
 
-> **Status.** Design complete, implementation in progress. Every claim below is labelled
+> **Status.** Four of the five retrieval paths, the four scoring strategies and the merge
+> run end to end on a real corpus, from the command line. The vector and entity-graph paths,
+> the evaluation harness and the weight search are next. Every claim below is labelled
 > either **[design]** — intended behaviour, not yet built — or **[built]** — implemented
-> and covered by tests. Nothing here is a benchmark result, because no benchmark has run.
+> and covered by tests. Nothing here is a relevance benchmark, because none has run yet.
 
 > **Where the idea comes from.** This is a from-scratch re-implementation of the retrieval
 > design of BodyCraft, an internal engineering-document search system at SAIC Motor, where I
@@ -21,6 +23,43 @@ of intuition.
 > reused here: no code, documents, data, tuned parameters or results. The approach is listed
 > below as something to reproduce on public data, and every number this README eventually
 > reports will come from that public data.
+
+## Try it
+
+Python 3.9+ and SQLite 3.34+; no other dependencies, no API key.
+
+```bash
+pip install -e .                       # or prefix the commands below with PYTHONPATH=src python -m
+scripts/fetch_k8s_zh.sh                # sample corpus, see below
+bodycraft index data/k8s-zh/content/zh-cn/docs --db data/k8s-zh.db
+bodycraft search "Deployment 滚动更新" --db data/k8s-zh.db --top 3
+```
+
+```
+query    Deployment 滚动更新
+terms    滚动更新 ×5.04 · 滚动 ×3.90 · 动更 ×3.90 · 更新 ×3.90 · Deployment ×3.06
+weights  7060ff9830225f12   501 files matched
+
+  #  score  winner    name  path  sect   fts  file
+  1   3.23  precise   0.23  0.00  1.50  1.50  concepts/workloads/controllers/deployment.md
+  2   3.12  precise   0.23  0.00  1.38  1.50  tasks/run-application/update-deployment-rolling.md
+  3   2.88  precise   0.00  0.00  1.38  1.50  concepts/workloads/controllers/replicationcontroller.md
+```
+
+Each column is one path's contribution (weight × match rate) under the profile that won;
+the columns add up to the score. `weights` is the fingerprint of the weight file that
+produced the ranking. With no query, `bodycraft search` reads one query per line, and
+re-reads the weight file whenever it changes, so a weight edit shows on the next query.
+Snippets are printed under each result; they are left out above.
+
+On one laptop (Apple M5) indexing the 1,697 files takes about 2 seconds and a query
+between 0.06 and 0.25 seconds. That is a single measurement, not a benchmark.
+
+**Sample corpus.** The Chinese Kubernetes documentation (`content/zh-cn/docs` of
+[kubernetes/website](https://github.com/kubernetes/website), CC BY 4.0, © The Kubernetes
+Authors), pinned to one commit by `scripts/fetch_k8s_zh.sh`. It is Markdown with a real
+heading hierarchy, Chinese prose mixed with English identifiers, and Hugo shortcodes; it is
+fetched, not committed. The tests use a six-file corpus of their own in `tests/fixtures/`.
 
 ## Why five paths
 
@@ -51,8 +90,8 @@ The plan, following the approach credited above:
    search always uses the current weights without a restart; an invalid edit is rejected and
    the last good config stays in service. Each config has a fingerprint that is written to
    the search log, so every logged ranking can be traced to the weights that produced it.
-   The shipped weights are hand-set starting values, not tuned results. Auxiliary scoring
-   parameters will join them as the scorer is built, each starting at a value with no effect.
+   Auxiliary parameters are named and range-checked in code (today one: `unit_share`, see
+   below). The shipped values are hand-set starting points, not tuned results.
 
 2. **Build an evaluation set cheaply.** **[design]** Relevance labels are expensive. A
    cheaper source of supervision: when a language model is asked which retrieved files to
@@ -83,25 +122,36 @@ The plan, following the approach credited above:
 ```
 query
   │
-  ├─► query analysis ─────────► terms with roles (core / synonym / filter / weak / stop),
-  │   [design]                  intent class, domain abbreviation expansion
-  │                             (rule-based by default; model optional)
+  ├─► query analysis ─────────► rule-based terms, Chinese pieces, rarity weights [built];
+  │                             roles (core / synonym / filter), intent class and
+  │                             abbreviation expansion [design]
   ▼
 five parallel paths ──────────► per-file match rates across six dimensions
-  filename · path · section ·   full-text is a trigram substring index [built];
-  full-text · vector · graph    the other paths are [design]
+  filename · path · section ·   filename, path, section and full text [built];
+  full-text · vector · graph    vector and graph [design]
   │
   ▼
 four scoring strategies ──────► each strategy scores every file independently,
-  precise / semantic /          reading its weights from strategy_weights.json
+  precise / semantic /          reading its weights from strategy_weights.json [built]
   multi / balanced
   │
   ▼
 cross-strategy merge ─────────► per file, take the best score across strategies;
-  │                             record the winning strategy and which paths hit
+  │                             record the winning strategy and which paths hit [built]
   ▼
-ranked files ─────────────────► top-N, each with a per-path score breakdown
+ranked files ─────────────────► top-N, each with a per-path score breakdown [built];
+                                the search log keeps every candidate's match rates [built]
 ```
+
+**How a path turns hits into a rate.** [built] Each path reports, per file, the weighted
+share of the query's terms it found. A term's weight is its inverse document frequency, so
+a rare term counts for more. Full text and section titles can add a file up two ways, and
+both lose something. Counting every term found *anywhere in the file* lets a long file
+reach full marks on any short query. Counting only the file's *best single chunk or title*
+rewards terms that occur together, but undersells a file that answers different parts of
+the question in different sections. The rate blends the two, with the blend `unit_share`
+read from the config. Its shipped value is the midpoint, 0.5. Choosing it is a job for
+the evaluation set.
 
 The score breakdown is part of the output, not a debug flag. A ranking that cannot be
 explained cannot be tuned.
@@ -119,27 +169,41 @@ explained cannot be tuned.
   inside `车门内板的屈服强度要求`, `B柱加强` inside `车身B柱加强板`. The default `unicode61`
   tokenizer treats an unbroken run of Chinese characters as one token and cannot do this.
   Terms shorter than three characters, common in Chinese, fall back to a substring scan:
-  same rows, no BM25 score. Comparing this with dictionary segmentation (jieba) is on the
-  roadmap. **[built]**
+  same rows, no BM25 score. **[built]**
+- **Chinese queries need splitting, also without a dictionary.** Question words and
+  particles are cut out (`如何配置Pod的资源限制` → `配置`, `Pod`, `资源限制`), and a Chinese run
+  of four or more characters also contributes its overlapping two-character pieces, the
+  CJK-bigram fallback of Lucene's CJKAnalyzer. Pieces get one shared weight per phrase:
+  a piece straddling two words (`置内` from `设置内存`) is rare *because* it straddles them,
+  and weighting it by rarity would let it outweigh the real words beside it. Comparing this
+  with dictionary segmentation (jieba) is on the roadmap. **[built]**
+- **Documentation markup is cleaned before indexing.** HTML comments are dropped (the
+  Chinese Kubernetes docs keep the English original in them), links are reduced to their
+  text, and Hugo shortcodes are replaced by what they display. **[built]**
 - **Configuration is data.** Weights live in JSON and are reloaded per search. Tuning writes a
   new config; it never edits code.
 
 ## Layout
 
 ```
-config/strategy_weights.json   scoring weights per profile (hand-set, untuned)  [built]
+config/strategy_weights.json   weights per profile and params (hand-set, untuned)  [built]
+scripts/fetch_k8s_zh.sh        fetch the pinned sample corpus                      [built]
 src/bodycraft/
   schema.py     SQLite schema: chunks, section index, entities, search log     [built]
   config.py     load, validate, fingerprint and hot-reload the weights         [built]
+  ingest.py     Markdown walk, markup cleaning, sections, chunking             [built]
   fts.py        full-text lookup for Chinese, English and mixed text           [built]
+  query.py      rule-based query analysis, Chinese pieces                      [built]
+  retrieve.py   filename, path, section and full-text paths                    [built]
+                vector and entity-graph paths, entity tagging                  [design]
+  score.py      four strategies and the cross-strategy merge                   [built]
+  search.py     the pipeline, hot-reloaded weights, the search log             [built]
+  cli.py        `bodycraft index` and `bodycraft search`                       [built]
   metrics.py    NDCG, MRR, Hit@K, Precision@K                                  [built]
-  ingest.py     corpus walk, chunking, section extraction, entity tagging      [design]
-  retrieve.py   the five paths                                                 [design]
-  score.py      four strategies and the cross-strategy merge                   [design]
   evaluate.py   run an evaluation set against a weight configuration           [design]
   tune.py       grid search, then genetic algorithm                            [design]
   ablate.py     path-off ablations                                             [design]
-tests/
+tests/          one test module per source module; fixtures/corpus is a six-file sample
 ```
 
 ## Roadmap
@@ -147,13 +211,16 @@ tests/
 - [x] Schema, configuration format, ranking metrics
 - [x] Config loader with validation, fingerprinting and hot reload
 - [x] Full-text lookup that handles Chinese and mixed-script text
-- [ ] Ingest and the five retrieval paths
-- [ ] Compare trigram substring search with dictionary segmentation (jieba) on Chinese queries
-- [ ] Four scoring strategies and the merge
-- [ ] Evaluation harness over a labelled set
+- [x] Markdown ingest, and the filename, path, section and full-text paths
+- [x] Four scoring strategies, the merge, and a command line with per-path breakdowns
+- [x] A public sample corpus, pinned, so results can be reproduced
+- [ ] A hand-labelled question set over the sample corpus, split into tuning and held-out halves
+- [ ] Evaluation harness: each path alone, reciprocal rank fusion, hand-set weights
+- [ ] Choose `unit_share` on the tuning half; report on the held-out half
+- [ ] Compare the bigram fallback with dictionary segmentation (jieba) on Chinese queries
+- [ ] Vector and entity-graph paths
 - [ ] Grid search, then a genetic algorithm with multi-run variance reporting
 - [ ] Ablation report
-- [ ] A public sample corpus, so the numbers this README will eventually quote are reproducible
 
 ## License
 

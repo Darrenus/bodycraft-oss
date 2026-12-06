@@ -7,9 +7,12 @@ name = "bodycraft-oss"
 version = "0.0.1"
 description = "Multi-path retrieval over technical document corpora, with measured rather than guessed scoring weights"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.9"
 license = { text = "MIT" }
 dependencies = []
+
+[project.scripts]
+bodycraft = "bodycraft.cli:main"
 
 [project.optional-dependencies]
 # The pipeline runs offline without these. A real embedding model is opt-in.
