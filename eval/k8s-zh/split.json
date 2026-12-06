@@ -1,0 +1,58 @@
+{
+  "_note": "Made once, before any evaluation ran. Do not edit or re-draw; see evaluate.py.",
+  "seed": 20261206,
+  "labels_digest": "b4cad2cf01d023e5",
+  "together": [
+    [
+      "q13",
+      "q14"
+    ],
+    [
+      "q23",
+      "q24"
+    ]
+  ],
+  "tuning": [
+    "q01",
+    "q03",
+    "q04",
+    "q08",
+    "q10",
+    "q11",
+    "q15",
+    "q16",
+    "q20",
+    "q22",
+    "q23",
+    "q24",
+    "q27",
+    "q28",
+    "q29",
+    "q30",
+    "q33",
+    "q35",
+    "q39",
+    "q40"
+  ],
+  "heldout": [
+    "q02",
+    "q05",
+    "q06",
+    "q07",
+    "q09",
+    "q12",
+    "q13",
+    "q14",
+    "q17",
+    "q18",
+    "q19",
+    "q21",
+    "q25",
+    "q26",
+    "q31",
+    "q34",
+    "q36",
+    "q37",
+    "q38"
+  ]
+}
