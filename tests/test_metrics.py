@@ -1,6 +1,6 @@
 import math
 
-from bodycraft.metrics import dcg, evaluate_all, hit_at_k, mean_metrics, mrr, ndcg
+from bodycraft.metrics import dcg, evaluate_all, hit_at_k, mean_metrics, mrr, ndcg, precision_at_k
 
 
 def test_perfect_ranking_scores_one():
@@ -45,25 +45,37 @@ def test_mrr_is_zero_without_a_hit():
     assert mrr(["x", "y"], {"a"}) == 0.0
 
 
-def test_hit_at_k_is_a_fraction_of_the_window():
-    assert hit_at_k(["a", "x", "b", "y"], {"a", "b"}, k=4) == 0.5
-    assert hit_at_k(["a", "b"], {"a", "b"}, k=5) == 1.0
+def test_hit_at_k_is_binary():
+    assert hit_at_k(["x", "a", "y"], {"a"}, k=2) == 1.0
+    assert hit_at_k(["x", "a", "y"], {"a"}, k=1) == 0.0
+    assert hit_at_k(["a", "b"], {"a", "b"}, k=5) == 1.0  # two hits still count once
     assert hit_at_k([], {"a"}, k=5) == 0.0
     assert hit_at_k(["a"], {"a"}, k=0) == 0.0
 
 
+def test_precision_at_k_divides_by_k_not_by_results_returned():
+    assert precision_at_k(["a", "x", "b", "y"], {"a", "b"}, k=4) == 0.5
+    # One relevant result out of a possible five is 0.2. Dividing by the number of
+    # results returned would report a perfect 1.0 for a search that found almost nothing.
+    assert precision_at_k(["a"], {"a"}, k=5) == 0.2
+    assert precision_at_k([], {"a"}, k=5) == 0.0
+    assert precision_at_k(["a"], {"a"}, k=0) == 0.0
+
+
 def test_evaluate_all_reports_every_metric():
     got = evaluate_all(["a", "x"], {"a"}, k=2)
-    assert set(got) == {"ndcg", "mrr", "hit@2"}
+    assert set(got) == {"ndcg@2", "mrr", "hit@2", "precision@2"}
     assert got["mrr"] == 1.0
+    assert got["precision@2"] == 0.5
 
 
 def test_a_degenerate_config_cannot_hide_behind_one_metric():
     # A ranking that buries the only relevant file scores badly on all three,
     # which is the property the tuner relies on.
     got = evaluate_all(["x", "y", "z", "a"], {"a"}, k=3)
-    assert got["ndcg"] == 0.0
+    assert got["ndcg@3"] == 0.0
     assert got["hit@3"] == 0.0
+    assert got["precision@3"] == 0.0
     assert got["mrr"] == 0.25
 
 

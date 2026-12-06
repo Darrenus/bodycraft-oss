@@ -1,9 +1,14 @@
 """Ranking metrics for retrieval evaluation.
 
-NDCG is the objective the weight search optimises. MRR and Hit@K are reported
-alongside it as tripwires: a weight configuration that lifts NDCG while dropping
-either of them has almost certainly found a degenerate corner of the space rather
-than a better ranking.
+NDCG is the objective the weight search optimises. MRR, Hit@K and Precision@K are
+reported alongside it as tripwires: a weight configuration that lifts NDCG while
+dropping any of them has almost certainly found a degenerate corner of the space
+rather than a better ranking.
+
+Hit@K and Precision@K follow their common definitions. Hit@K is 1 if any relevant
+file appears in the top ``k`` and 0 otherwise. Precision@K is the number of relevant
+files in the top ``k`` divided by ``k``, even when fewer than ``k`` results came back:
+returning one relevant file out of a possible five is precision 0.2, not 1.0.
 
 A "ranking" here is the list of file ids a search returned, best first. The
 relevance judgements are a set of file ids (binary relevance) or a mapping from
@@ -58,16 +63,22 @@ def mrr(ranking: Sequence[str], relevant: Iterable[str] | Mapping[str, float]) -
     return 0.0
 
 
+def _relevant_in_top_k(ranking: Sequence[str], gains: Mapping[str, float], k: int) -> int:
+    return sum(1 for file_id in ranking[:k] if gains.get(str(file_id), 0.0) > 0.0)
+
+
 def hit_at_k(ranking: Sequence[str], relevant: Iterable[str] | Mapping[str, float], k: int = 5) -> float:
-    """Fraction of the top ``k`` results that are relevant."""
+    """1.0 if any relevant file appears in the top ``k`` results, else 0.0."""
     if k <= 0:
         return 0.0
-    gains = _gains(relevant)
-    window = ranking[:k]
-    if not window:
+    return 1.0 if _relevant_in_top_k(ranking, _gains(relevant), k) > 0 else 0.0
+
+
+def precision_at_k(ranking: Sequence[str], relevant: Iterable[str] | Mapping[str, float], k: int = 5) -> float:
+    """Relevant files in the top ``k``, divided by ``k`` (not by the number returned)."""
+    if k <= 0:
         return 0.0
-    hits = sum(1 for file_id in window if gains.get(str(file_id), 0.0) > 0.0)
-    return hits / len(window)
+    return _relevant_in_top_k(ranking, _gains(relevant), k) / k
 
 
 def evaluate_all(
@@ -78,9 +89,10 @@ def evaluate_all(
     """Every metric for one query, so callers cannot accidentally track only NDCG."""
     gains = _gains(relevant)
     return {
-        "ndcg": ndcg(ranking, gains, k),
+        f"ndcg@{k}": ndcg(ranking, gains, k),
         "mrr": mrr(ranking, gains),
         f"hit@{k}": hit_at_k(ranking, gains, k),
+        f"precision@{k}": precision_at_k(ranking, gains, k),
     }
 
 
