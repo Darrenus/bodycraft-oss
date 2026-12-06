@@ -37,7 +37,7 @@ DIMENSIONS = ("file_name", "file_path", "section", "fts", "vector", "graph")
 PARAMS: Dict[str, Tuple[float, float, float]] = {
     # How the section and full-text paths add up a file. 0 counts every term found
     # anywhere in the file; 1 counts only the terms of its best single title or chunk.
-    # The default is the midpoint, not a tuned value.
+    # The default is the midpoint; a sweep on the tuning half of eval/k8s-zh kept it.
     "unit_share": (0.0, 1.0, 0.5),
 }
 

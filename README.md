@@ -8,11 +8,13 @@ of evidence. The hard question is not how to run them; it is how much to trust e
 This project answers that question with a search over a labelled evaluation set instead
 of intuition.
 
-> **Status.** Four of the five retrieval paths, the four scoring strategies and the merge
-> run end to end on a real corpus, from the command line. The vector and entity-graph paths,
-> the evaluation harness and the weight search are next. Every claim below is labelled
-> either **[design]** — intended behaviour, not yet built — or **[built]** — implemented
-> and covered by tests. Nothing here is a relevance benchmark, because none has run yet.
+> **Status.** Four of the five retrieval paths, the four scoring strategies, the merge and an
+> evaluation harness run end to end on a real corpus, from the command line. The vector and
+> entity-graph paths and the weight search are next. Every claim below is labelled either
+> **[design]** — intended behaviour, not yet built — or **[built]** — implemented and
+> covered by tests. The only relevance numbers so far come from the tuning half of a small
+> question set and were used to choose a setting; held-out numbers come next
+> (see [Evaluation](#evaluation)).
 
 > **Where the idea comes from.** This is a from-scratch re-implementation of the retrieval
 > design of BodyCraft, an internal engineering-document search system at SAIC Motor, where I
@@ -93,7 +95,8 @@ The plan, following the approach credited above:
    Auxiliary parameters are named and range-checked in code (today one: `unit_share`, see
    below). The shipped values are hand-set starting points, not tuned results.
 
-2. **Build an evaluation set cheaply.** **[design]** Relevance labels are expensive. A
+2. **Build an evaluation set cheaply.** **[design]** The first, small set is checked by a
+   person (see [Evaluation](#evaluation)) **[built]**. Relevance labels are expensive. A
    cheaper source of supervision: when a language model is asked which retrieved files to
    open, its choice is itself a relevance judgement. Files it opened are positives; files
    returned by the same search and left unopened are negatives. This is weak supervision —
@@ -116,6 +119,53 @@ The plan, following the approach credited above:
 
 5. **Ablate.** **[design]** Switch each path off and measure the loss. A path that costs
    complexity and returns nothing should be deleted, not defended.
+
+## Evaluation
+
+**The question set.** [built] `eval/k8s-zh/questions.md` holds 40 questions over the Chinese
+Kubernetes docs, of five kinds: the docs' own terms, task questions, paraphrases that avoid
+the docs' wording, command or field names, and symptoms. Each lists the relevant pages,
+graded 2 (answers it) or 1 (partial or background). A model drafted the questions and
+labels from page titles, without running bodycraft, and a person checked them; 39 were
+confirmed, and only confirmed questions are evaluated. The reviewer accepted every drafted
+label, so the set is one checked reading of the pages, not two independent ones.
+
+**The protocol.** [built] The confirmed labels are split once into a tuning half (20) and a
+held-out half (19), stratified by kind, with pairs that ask the same thing in different
+words kept in one half (`eval/k8s-zh/split.json`). The split records a fingerprint of the
+labels, and `bodycraft eval` refuses to run once they have changed. Settings are chosen on
+the tuning half; the held-out half is run after the choices are committed.
+
+```
+bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split.json --db data/k8s-zh.db --detail
+```
+
+**Tuning half.** These numbers chose a setting; they are not the result. Full report:
+[`eval/k8s-zh/results/tuning-baseline.md`](eval/k8s-zh/results/tuning-baseline.md).
+
+| system (best `unit_share` on this half) | NDCG@10 | Hit@1 | Hit@10 | vs weights, per question (W/T/L) |
+|---|---|---|---|---|
+| configured weights (0.5) | 0.556 | 0.55 | 0.90 | – |
+| section titles alone (0.5) | 0.513 | 0.45 | 0.95 | 8/4/8 |
+| reciprocal rank fusion of the four paths (0) | 0.469 | 0.40 | 0.85 | 8/4/8 |
+| full text alone (0.75) | 0.358 | 0.20 | 0.80 | 2/4/14 |
+| file name alone | 0.169 | 0.25 | 0.30 | 1/3/16 |
+
+- `unit_share` stays at 0.5. At 0, counting every term anywhere in a file, the configured
+  weights lose to 0.5 on 10 questions and win on 2. Full text alone shares its first place
+  on 10 of 20 questions at either end of the range and on 3 to 6 in between: each pure way
+  of counting runs out of distinctions, and the blend separates files. Values from 0.25 to
+  0.75 cannot be told apart on 20 questions.
+- The configured weights lead section titles alone and rank fusion in the means, but win
+  and lose on equally many questions. That gap is not established.
+- Paraphrases fail. On the four paraphrase questions NDCG@10 is 0.08. Asked in the docs'
+  words, "how to autoscale replicas on CPU usage" finds the right page first; asked as
+  "can the number of instances grow by itself when traffic jumps", the first relevant page
+  is 94th. Literal paths cannot bridge that, which is what the vector path is for.
+
+**Held-out comparisons, fixed before running them:** the configured weights at 0.5 against
+section titles alone at 0.5, full text alone at 0.75, rank fusion at 0, file name alone and
+path alone.
 
 ## Architecture
 
@@ -150,8 +200,8 @@ both lose something. Counting every term found *anywhere in the file* lets a lon
 reach full marks on any short query. Counting only the file's *best single chunk or title*
 rewards terms that occur together, but undersells a file that answers different parts of
 the question in different sections. The rate blends the two, with the blend `unit_share`
-read from the config. Its shipped value is the midpoint, 0.5. Choosing it is a job for
-the evaluation set.
+read from the config. Its shipped value is the midpoint, 0.5, which a sweep on the tuning
+half of the evaluation set kept (see below).
 
 The score breakdown is part of the output, not a debug flag. A ranking that cannot be
 explained cannot be tuned.
@@ -198,11 +248,13 @@ src/bodycraft/
                 vector and entity-graph paths, entity tagging                  [design]
   score.py      four strategies and the cross-strategy merge                   [built]
   search.py     the pipeline, hot-reloaded weights, the search log             [built]
-  cli.py        `bodycraft index` and `bodycraft search`                       [built]
+  cli.py        `bodycraft index`, `search`, `labels`, `split`, `eval`         [built]
   metrics.py    NDCG, MRR, Hit@K, Precision@K                                  [built]
-  evaluate.py   run an evaluation set against a weight configuration           [design]
+  labels.py     the label file: parse strictly, fingerprint the confirmed part [built]
+  evaluate.py   the split, single paths, rank fusion, configured weights       [built]
   tune.py       grid search, then genetic algorithm                            [design]
   ablate.py     path-off ablations                                             [design]
+eval/k8s-zh/    questions.md (labels), split.json, results/                     [built]
 tests/          one test module per source module; fixtures/corpus is a six-file sample
 ```
 
@@ -214,9 +266,10 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] Markdown ingest, and the filename, path, section and full-text paths
 - [x] Four scoring strategies, the merge, and a command line with per-path breakdowns
 - [x] A public sample corpus, pinned, so results can be reproduced
-- [ ] A hand-labelled question set over the sample corpus, split into tuning and held-out halves
-- [ ] Evaluation harness: each path alone, reciprocal rank fusion, hand-set weights
-- [ ] Choose `unit_share` on the tuning half; report on the held-out half
+- [x] A question set over the sample corpus, drafted by a model and checked by a person, split into tuning and held-out halves
+- [x] Evaluation harness: each path alone, reciprocal rank fusion, hand-set weights
+- [x] Choose `unit_share` on the tuning half (0.5 kept)
+- [ ] Report on the held-out half
 - [ ] Compare the bigram fallback with dictionary segmentation (jieba) on Chinese queries
 - [ ] Vector and entity-graph paths
 - [ ] Grid search, then a genetic algorithm with multi-run variance reporting
