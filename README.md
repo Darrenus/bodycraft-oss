@@ -210,9 +210,30 @@ configuration uses jieba, and its fingerprint changed from `7060ff9830225f12` to
 configured, which changes no ranking. The evidence is thin: 9 wins against 3 is a
 sign-test p of 0.15, and jieba helps neither section titles alone nor rank fusion. It
 also costs a question: "only the frontend may reach the database" drops from 15th to 96th,
-because jieba cuts `后端` (backend) out of `连后端` the wrong way. **Held-out comparison,
-fixed before running it:** the configured weights at 0.5 with jieba against the same with
-bigram pieces.
+because jieba cuts `后端` (backend) out of `连后端` the wrong way.
+
+**The held-out comparison did not confirm it.** Fixed before running it: the configured
+weights at 0.5 with jieba against the same with bigram pieces. Full report:
+[`eval/k8s-zh/results/heldout-segmenter.md`](eval/k8s-zh/results/heldout-segmenter.md).
+
+| held-out half, `unit_share` 0.5 | NDCG@10 jieba | NDCG@10 bigram | bigram vs jieba, per question (W/T/L) |
+|---|---|---|---|
+| configured weights | 0.614 | 0.620 | 6/8/5 |
+| section titles alone | 0.502 | 0.472 | 6/10/3 |
+| full text alone | 0.411 | 0.491 | 10/7/2 |
+| rank fusion | 0.492 | 0.588 | 9/7/3 |
+
+- Under the configured weights the two are level: jieba wins 5 questions and loses 6.
+  Across both halves it wins 14 and loses 9 (sign test p = 0.41). The gain seen on the
+  tuning half was noise, as its p of 0.15 allowed.
+- Full text alone is worse with jieba (it loses 10 questions and wins 2, p = 0.04), and so
+  is rank fusion (3 against 9, p = 0.15). A plausible reading, not tested: substring
+  search over trigrams already matches any run of characters, so whole words add little,
+  while a word jieba cuts wrongly is lost outright.
+- The shipped configuration stays on jieba, because nothing is chosen from held-out
+  numbers. On this evidence the two segmenters cannot be told apart for the configured
+  weights. Settling it needs more questions, or a segmenter setting inside the weight
+  search, chosen on tuning data like everything else.
 
 ## Architecture
 
@@ -319,7 +340,7 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] Choose `unit_share` on the tuning half (0.5 kept)
 - [x] Report on the held-out half
 - [x] Compare the bigram fallback with dictionary segmentation (jieba) on the tuning half (jieba kept)
-- [ ] Report that comparison on the held-out half
+- [x] Report that comparison on the held-out half (no difference under the configured weights)
 - [ ] Vector and entity-graph paths
 - [ ] Grid search, then a genetic algorithm with multi-run variance reporting
 - [ ] Ablation report
