@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from bodycraft.config import DIMENSIONS, load_config
@@ -123,7 +125,7 @@ def test_evaluate_on_the_fixture_corpus(indexed):
         question("q1", text="持久卷的访问模式", gains={"concepts/storage/持久卷.md": 2.0}),
         question("q2", "identifier", text="maxSurge", gains={"concepts/workloads/deployment.md": 2.0}),
     ]
-    config = load_config(REPO_CONFIG)
+    config = replace(load_config(REPO_CONFIG), segmenter="bigram")
     runs = evaluate(indexed, questions, config, unit_shares=(0.0, 1.0))
     labels = [run.label for run in runs]
     assert labels[:2] == ["file_name", "file_path"]
@@ -146,3 +148,23 @@ def test_wins_ties_losses_compare_question_by_question():
         a.per_question[qid] = {"ndcg@10": x}
         b.per_question[qid] = {"ndcg@10": y}
     assert wins_ties_losses(a, b, ["q1", "q2", "q3", "q4"]) == (1, 1, 2)
+
+
+def test_evaluate_compares_segmenters(indexed):
+    pytest.importorskip("jieba")
+    questions = [question("q1", text="怎么限制容器的内存", gains={"tasks/configure-memory-limits.md": 2.0})]
+    config = load_config(REPO_CONFIG)
+    runs = evaluate(indexed, questions, config, unit_shares=(0.5,), segmenters=["bigram", "jieba"])
+    weights = [r for r in runs if r.system == "weights"]
+    assert [r.segmenter for r in weights] == ["bigram", "jieba"]
+    assert weights[1].label == "weights u=0.5 [jieba]"
+    assert all(r.first_hit["q1"] == 1 for r in weights)
+
+
+def test_segmenter_names_are_checked():
+    from bodycraft.evaluate import parse_segmenters
+
+    assert parse_segmenters("jieba", "bigram") == ["bigram", "jieba"]
+    assert parse_segmenters(None, "bigram") == ["bigram"]
+    with pytest.raises(ValueError):
+        parse_segmenters("spaces", "bigram")

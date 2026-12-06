@@ -28,7 +28,8 @@ of intuition.
 
 ## Try it
 
-Python 3.9+ and SQLite 3.34+; no other dependencies, no API key.
+Python 3.9+ and SQLite 3.34+, plus one pure-Python package, jieba, for Chinese word
+segmentation (`pip install -e .` brings it). No API key, no service.
 
 ```bash
 pip install -e .                       # or prefix the commands below with PYTHONPATH=src python -m
@@ -39,13 +40,13 @@ bodycraft search "Deployment 滚动更新" --db data/k8s-zh.db --top 3
 
 ```
 query    Deployment 滚动更新
-terms    滚动更新 ×5.04 · 滚动 ×3.90 · 动更 ×3.90 · 更新 ×3.90 · Deployment ×3.06
-weights  7060ff9830225f12   501 files matched
+terms    滚动更新 ×5.04 · 滚动 ×4.80 · Deployment ×3.06 · 更新 ×2.46
+weights  68304e49e44b5c6d   499 files matched
 
   #  score  winner    name  path  sect   fts  file
-  1   3.23  precise   0.23  0.00  1.50  1.50  concepts/workloads/controllers/deployment.md
-  2   3.12  precise   0.23  0.00  1.38  1.50  tasks/run-application/update-deployment-rolling.md
-  3   2.88  precise   0.00  0.00  1.38  1.50  concepts/workloads/controllers/replicationcontroller.md
+  1   3.30  precise   0.30  0.00  1.50  1.50  concepts/workloads/controllers/deployment.md
+  2   3.15  precise   0.30  0.00  1.35  1.50  tasks/run-application/update-deployment-rolling.md
+  3   2.85  precise   0.00  0.00  1.35  1.50  concepts/workloads/controllers/replicationcontroller.md
 ```
 
 Each column is one path's contribution (weight × match rate) under the profile that won;
@@ -141,7 +142,9 @@ bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split.json --db data
 ```
 
 **Result: the held-out half (19 questions).** Run once, after the choices below were
-committed. Full report: [`eval/k8s-zh/results/heldout.md`](eval/k8s-zh/results/heldout.md).
+committed, with the bigram query analysis that was configured then (fingerprint
+`7060ff9830225f12`; the segmenter comparison further down came later). Full report:
+[`eval/k8s-zh/results/heldout.md`](eval/k8s-zh/results/heldout.md).
 
 | system (`unit_share` chosen on the tuning half) | NDCG@10 | Hit@1 | Hit@10 | vs weights, per question (W/T/L) | sign test p |
 |---|---|---|---|---|---|
@@ -185,12 +188,38 @@ be told apart, so the midpoint was kept. The held-out comparisons were written i
 README, at the best value on the tuning half for each system, before the held-out half
 was run (commit `90dc0f7`).
 
+**Query segmentation: bigram pieces or jieba words.** The query analysis first split
+Chinese into overlapping two-character pieces, which needs no dictionary but produces
+pieces that straddle words (`件以`, `式挂` from `把配置文件以文件的形式挂载进`). jieba, as
+shipped (default mode, stock dictionary, no words added), splits into real words instead.
+The rule for choosing was fixed before the tuning run: switch to jieba only if, under
+the configured weights at `unit_share` 0.5, it wins more tuning questions than it loses
+and does not lower the mean NDCG@10. Full report:
+[`eval/k8s-zh/results/tuning-segmenter.md`](eval/k8s-zh/results/tuning-segmenter.md).
+
+| tuning half, `unit_share` 0.5 | NDCG@10 jieba | NDCG@10 bigram | bigram vs jieba, per question (W/T/L) |
+|---|---|---|---|
+| configured weights | 0.585 | 0.556 | 3/8/9 |
+| section titles alone | 0.472 | 0.513 | 8/8/4 |
+| full text alone | 0.353 | 0.344 | 5/7/8 |
+| rank fusion | 0.440 | 0.455 | 7/10/3 |
+
+The rule is met (under the weights jieba wins 9 and loses 3), so the shipped
+configuration uses jieba, and its fingerprint changed from `7060ff9830225f12` to
+`68304e49e44b5c6d`; the report was regenerated after the switch and so lists jieba as
+configured, which changes no ranking. The evidence is thin: 9 wins against 3 is a
+sign-test p of 0.15, and jieba helps neither section titles alone nor rank fusion. It
+also costs a question: "only the frontend may reach the database" drops from 15th to 96th,
+because jieba cuts `后端` (backend) out of `连后端` the wrong way. **Held-out comparison,
+fixed before running it:** the configured weights at 0.5 with jieba against the same with
+bigram pieces.
+
 ## Architecture
 
 ```
 query
   │
-  ├─► query analysis ─────────► rule-based terms, Chinese pieces, rarity weights [built];
+  ├─► query analysis ─────────► rule-based terms, Chinese words, rarity weights [built];
   │                             roles (core / synonym / filter), intent class and
   │                             abbreviation expansion [design]
   ▼
@@ -238,13 +267,14 @@ explained cannot be tuned.
   tokenizer treats an unbroken run of Chinese characters as one token and cannot do this.
   Terms shorter than three characters, common in Chinese, fall back to a substring scan:
   same rows, no BM25 score. **[built]**
-- **Chinese queries need splitting, also without a dictionary.** Question words and
-  particles are cut out (`如何配置Pod的资源限制` → `配置`, `Pod`, `资源限制`), and a Chinese run
-  of four or more characters also contributes its overlapping two-character pieces, the
-  CJK-bigram fallback of Lucene's CJKAnalyzer. Pieces get one shared weight per phrase:
-  a piece straddling two words (`置内` from `设置内存`) is rare *because* it straddles them,
-  and weighting it by rarity would let it outweigh the real words beside it. Comparing this
-  with dictionary segmentation (jieba) is on the roadmap. **[built]**
+- **Chinese queries need splitting.** Question words and particles are cut out
+  (`如何配置Pod的资源限制` → `配置`, `Pod`, `资源限制`). The shipped configuration then splits each
+  Chinese run into dictionary words with jieba, each weighted by its own rarity. Without a
+  dictionary (`"segmenter": "bigram"`), a run of four or more characters contributes its
+  overlapping two-character pieces instead, the CJK-bigram fallback of Lucene's
+  CJKAnalyzer; those pieces get one shared weight per phrase, because a piece straddling
+  two words (`置内` from `设置内存`) is rare *because* it straddles them. Which of the two
+  ships was decided on the tuning half (see [Evaluation](#evaluation)). **[built]**
 - **Documentation markup is cleaned before indexing.** HTML comments are dropped (the
   Chinese Kubernetes docs keep the English original in them), links are reduced to their
   text, and Hugo shortcodes are replaced by what they display. **[built]**
@@ -261,7 +291,7 @@ src/bodycraft/
   config.py     load, validate, fingerprint and hot-reload the weights         [built]
   ingest.py     Markdown walk, markup cleaning, sections, chunking             [built]
   fts.py        full-text lookup for Chinese, English and mixed text           [built]
-  query.py      rule-based query analysis, Chinese pieces                      [built]
+  query.py      rule-based query analysis; Chinese by jieba or bigram pieces   [built]
   retrieve.py   filename, path, section and full-text paths                    [built]
                 vector and entity-graph paths, entity tagging                  [design]
   score.py      four strategies and the cross-strategy merge                   [built]
@@ -288,7 +318,8 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] Evaluation harness: each path alone, reciprocal rank fusion, hand-set weights
 - [x] Choose `unit_share` on the tuning half (0.5 kept)
 - [x] Report on the held-out half
-- [ ] Compare the bigram fallback with dictionary segmentation (jieba) on Chinese queries
+- [x] Compare the bigram fallback with dictionary segmentation (jieba) on the tuning half (jieba kept)
+- [ ] Report that comparison on the held-out half
 - [ ] Vector and entity-graph paths
 - [ ] Grid search, then a genetic algorithm with multi-run variance reporting
 - [ ] Ablation report

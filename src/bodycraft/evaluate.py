@@ -21,7 +21,9 @@ drawn once; re-drawing it until the halves look favourable would defeat the spli
   ``bodycraft search`` ranks by.
 
 ``section``, ``fts``, ``rrf`` and ``weights`` depend on ``unit_share`` and are run at
-every value asked for. ``file_name`` and ``file_path`` do not, and are run once.
+every value asked for. ``file_name`` and ``file_path`` do not, and are run once. Every
+system can also be run under more than one query segmenter (``query.py``), to compare
+how Chinese questions are split.
 
 **Metrics.** NDCG@10 with graded gains is the objective; MRR, Hit@1, Hit@10 and
 Precision@10 are tripwires (``metrics.py``). Ties are broken by path, as the scorer
@@ -45,7 +47,7 @@ from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 from .config import PARAMS, WeightConfig
 from .labels import LabelledQuestion, confirmed, labels_digest
 from .metrics import hit_at_k, mean_metrics, mrr, ndcg, precision_at_k
-from .query import analyze_query
+from .query import SEGMENTERS, analyze_query
 from .retrieve import LITERAL_PATHS, FileMatch, retrieve
 from .score import score_files
 
@@ -203,13 +205,15 @@ def question_metrics(ranking: Ranking, gains: Mapping[str, float]) -> Dict[str, 
 class SystemRun:
     system: str
     unit_share: Optional[float]  # None for systems that do not depend on it
+    segmenter: str = "bigram"
     per_question: Dict[str, Dict[str, float]] = field(default_factory=dict)
     first_hit: Dict[str, Optional[int]] = field(default_factory=dict)
     tied: Set[str] = field(default_factory=set)  # questions whose first place was shared
 
     @property
     def label(self) -> str:
-        return self.system if self.unit_share is None else f"{self.system} u={self.unit_share:g}"
+        label = self.system if self.unit_share is None else f"{self.system} u={self.unit_share:g}"
+        return label if self.segmenter == "bigram" else f"{label} [{self.segmenter}]"
 
     def mean(self, qids: Optional[Iterable[str]] = None) -> Dict[str, float]:
         chosen = self.per_question if qids is None else {q: self.per_question[q] for q in qids}
@@ -221,36 +225,52 @@ def evaluate(
     questions: Sequence[LabelledQuestion],
     config: WeightConfig,
     unit_shares: Sequence[float] = UNIT_SHARE_GRID,
+    segmenters: Optional[Sequence[str]] = None,
 ) -> List[SystemRun]:
-    """Every system on every question, ordered by system and then ``unit_share``.
+    """Every system on every question, ordered by system, ``unit_share`` and segmenter.
 
-    Searches are not logged: an evaluation is not usage.
+    ``segmenters`` defaults to the configured one. Searches are not logged: an
+    evaluation is not usage.
     """
-    runs: Dict[Tuple[str, Optional[float]], SystemRun] = {}
+    segmenters = list(segmenters or [config.segmenter])
+    runs: Dict[Tuple[str, Optional[float], str], SystemRun] = {}
 
-    def record(system: str, share: Optional[float], q: LabelledQuestion, ranking: Ranking) -> None:
-        run = runs.setdefault((system, share), SystemRun(system, share))
+    def record(system: str, share: Optional[float], seg: str, q: LabelledQuestion, ranking: Ranking) -> None:
+        run = runs.setdefault((system, share, seg), SystemRun(system, share, seg))
         run.per_question[q.qid] = question_metrics(ranking, q.gains)
         run.first_hit[q.qid] = first_relevant(ranking, q.gains)
         if _tied_at_first(ranking):
             run.tied.add(q.qid)
 
-    analyzed = {q.qid: analyze_query(q.question) for q in questions}
-    for i, share in enumerate(unit_shares):
-        for q in questions:
-            terms = analyzed[q.qid]
-            _, matches = retrieve(conn, terms.terms, terms.pieces, unit_share=share)
-            by_path = {dim: rank_by_path(matches, dim) for dim in LITERAL_PATHS}
-            for dim in LITERAL_PATHS:
-                if dim not in SHARE_FREE:
-                    record(dim, share, q, by_path[dim])
-                elif i == 0:
-                    record(dim, None, q, by_path[dim])
-            record("rrf", share, q, rrf(by_path.values()))
-            record("weights", share, q, [(f.rel_path, f.score) for f in score_files(matches, config)])
+    for seg in segmenters:
+        analyzed = {q.qid: analyze_query(q.question, segmenter=seg) for q in questions}
+        for i, share in enumerate(unit_shares):
+            for q in questions:
+                terms = analyzed[q.qid]
+                _, matches = retrieve(conn, terms.terms, terms.pieces, unit_share=share)
+                by_path = {dim: rank_by_path(matches, dim) for dim in LITERAL_PATHS}
+                for dim in LITERAL_PATHS:
+                    if dim not in SHARE_FREE:
+                        record(dim, share, seg, q, by_path[dim])
+                    elif i == 0:
+                        record(dim, None, seg, q, by_path[dim])
+                record("rrf", share, seg, q, rrf(by_path.values()))
+                record("weights", share, seg, q, [(f.rel_path, f.score) for f in score_files(matches, config)])
 
     order = {system: n for n, system in enumerate(SYSTEMS)}
-    return sorted(runs.values(), key=lambda r: (order[r.system], -1.0 if r.unit_share is None else r.unit_share))
+    return sorted(
+        runs.values(),
+        key=lambda r: (order[r.system], -1.0 if r.unit_share is None else r.unit_share, segmenters.index(r.segmenter)),
+    )
+
+
+def parse_segmenters(text: Optional[str], configured: str) -> List[str]:
+    """``"bigram,jieba"`` -> the names, configured one first; empty means just the configured one."""
+    names = [configured] + [part.strip() for part in (text or "").split(",") if part.strip()]
+    unknown = [name for name in names if name not in SEGMENTERS]
+    if unknown:
+        raise ValueError(f"unknown segmenter {unknown}; use {SEGMENTERS}")
+    return list(dict.fromkeys(names))
 
 
 def parse_unit_shares(text: str, configured: float) -> List[float]:
@@ -266,10 +286,12 @@ def parse_unit_shares(text: str, configured: float) -> List[float]:
     return sorted(values)
 
 
-def best_share(runs: Iterable[SystemRun], system: str, configured: float, qids: Iterable[str]) -> Optional[float]:
+def best_share(
+    runs: Iterable[SystemRun], system: str, configured: float, qids: Iterable[str], segmenter: str = "bigram"
+) -> Optional[float]:
     """The ``unit_share`` with the highest mean NDCG@10 on ``qids``; ties go to the configured value, then the lower."""
     qids = list(qids)
-    candidates = [r for r in runs if r.system == system and r.unit_share is not None]
+    candidates = [r for r in runs if r.system == system and r.segmenter == segmenter and r.unit_share is not None]
     if not candidates:
         return None
     best = max(candidates, key=lambda r: (round(r.mean(qids)["ndcg@10"], 9), r.unit_share == configured, -r.unit_share))
@@ -310,6 +332,12 @@ def render_report(
 ) -> str:
     """A Markdown report of ``runs`` on the questions of ``half``."""
     configured = config.params["unit_share"]
+    segmenters = list(dict.fromkeys(r.segmenter for r in runs))
+    compared = len(segmenters) > 1
+
+    def name(run: SystemRun) -> str:
+        return f"{run.system} ({run.segmenter})" if compared else run.system
+
     qids = [q.qid for q in questions]
     qtypes = {q.qid: q.qtype for q in questions}
     lines = [
@@ -319,7 +347,8 @@ def render_report(
         f"- labels: `{sources['labels']}`, digest `{split.labels_digest}`; {len(qids)} questions in this half",
         f"- split: `{sources['split']}`, seed {split.seed}",
         f"- index: `{sources['db']}`, {sources['files']} files",
-        f"- weights: `{sources['config']}`, digest `{config.digest}`; configured unit_share {configured:g}",
+        f"- weights: `{sources['config']}`, digest `{config.digest}`; configured unit_share {configured:g}, "
+        f"segmenter {config.segmenter}" + (f"; compared: {', '.join(segmenters)}" if compared else ""),
         "",
     ]
     if half == "heldout":
@@ -327,24 +356,48 @@ def render_report(
     lines += [
         "NDCG@10 is the objective; MRR, Hit@1, Hit@10 and P@10 are tripwires. ties@1 counts "
         "questions whose first place was shared and then broken by path. W/T/L compares each "
-        f"system's NDCG@10 question by question with the configured weights at unit_share {configured:g}: "
-        "on a few dozen questions, a gap in the means that rests on two or three questions is not a finding.",
+        f"system's NDCG@10 question by question with the configured weights at unit_share {configured:g}"
+        + (f" and segmenter {config.segmenter}" if compared else "")
+        + ": on a few dozen questions, a gap in the means that rests on two or three questions is not a finding.",
         "",
-        "| system | unit_share | NDCG@10 | MRR | Hit@1 | Hit@10 | P@10 | ties@1 | W/T/L |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| system | unit_share | " + ("segmenter | " if compared else "") + "NDCG@10 | MRR | Hit@1 | Hit@10 | P@10 | ties@1 | W/T/L |",
+        "|---|---|" + ("---|" if compared else "") + "---|---|---|---|---|---|---|",
     ]
-    reference = next(r for r in runs if r.system == "weights" and r.unit_share == configured)
+    reference = next(
+        r for r in runs if r.system == "weights" and r.unit_share == configured and r.segmenter == config.segmenter
+    )
     for run in runs:
         m = run.mean(qids)
         share = "–" if run.unit_share is None else f"{run.unit_share:g}"
         tied = sum(1 for q in qids if q in run.tied)
         wtl = "–" if run is reference else "/".join(str(n) for n in wins_ties_losses(run, reference, qids))
         lines.append(
-            f"| {run.system} | {share} | {m['ndcg@10']:.3f} | {m['mrr']:.3f} | {m['hit@1']:.3f} "
+            f"| {run.system} | {share} | " + (f"{run.segmenter} | " if compared else "")
+            + f"{m['ndcg@10']:.3f} | {m['mrr']:.3f} | {m['hit@1']:.3f} "
             f"| {m['hit@10']:.3f} | {m['p@10']:.3f} | {tied}/{len(qids)} | {wtl} |"
         )
 
     at_configured = [r for r in runs if r.unit_share in (None, configured)]
+    if compared:
+        others = [seg for seg in segmenters if seg != config.segmenter]
+        lines += [
+            "",
+            f"## Segmenters compared (unit_share {configured:g})",
+            "",
+            f"W/T/L here compares each system under another segmenter with the same system under {config.segmenter}.",
+            "",
+            "| system | " + " | ".join(f"NDCG@10 {seg}" for seg in segmenters) + " | "
+            + " | ".join(f"{seg} vs {config.segmenter} (W/T/L)" for seg in others) + " |",
+            "|---|" + "---|" * (len(segmenters) + len(others)),
+        ]
+        for system in SYSTEMS:
+            by_seg = {r.segmenter: r for r in at_configured if r.system == system}
+            if config.segmenter not in by_seg:
+                continue
+            base = by_seg[config.segmenter]
+            cells = [f"{by_seg[seg].mean(qids)['ndcg@10']:.3f}" for seg in segmenters]
+            cells += ["/".join(str(n) for n in wins_ties_losses(by_seg[seg], base, qids)) for seg in others]
+            lines.append(f"| {system} | " + " | ".join(cells) + " |")
     types = sorted(set(qtypes.values()))
     counts = {t: sum(1 for q in qids if qtypes[q] == t) for t in types}
     lines += [
@@ -355,14 +408,15 @@ def render_report(
         "|---|" + "---|" * len(types),
     ]
     for run in at_configured:
-        lines.append(f"| {run.system} | " + " | ".join(_cell(run, qids, qtypes, t) for t in types) + " |")
+        lines.append(f"| {name(run)} | " + " | ".join(_cell(run, qids, qtypes, t) for t in types) + " |")
 
     if half == "tuning":
         lines += ["", "## Best unit_share on this half", "", "Highest mean NDCG@10; a tie goes to the configured value.", ""]
         for system in SYSTEMS:
-            share = best_share(runs, system, configured, qids)
-            if share is not None:
-                lines.append(f"- {system}: {share:g}")
+            for seg in segmenters:
+                share = best_share(runs, system, configured, qids, seg)
+                if share is not None:
+                    lines.append(f"- {system}" + (f" ({seg})" if compared else "") + f": {share:g}")
 
     if detail:
         shown = [r for r in at_configured]
@@ -372,7 +426,7 @@ def render_report(
             "",
             "Rank of the first relevant page; – means no relevant page was retrieved at all.",
             "",
-            "| id | type | " + " | ".join(r.system for r in shown) + " | question |",
+            "| id | type | " + " | ".join(name(r) for r in shown) + " | question |",
             "|---|---|" + "---|" * len(shown) + "---|",
         ]
         for q in questions:

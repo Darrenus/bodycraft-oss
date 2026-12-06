@@ -72,3 +72,35 @@ def test_a_word_typed_on_its_own_is_not_a_piece():
 def test_a_piece_shared_by_two_phrases_belongs_to_the_first():
     analyzed = analyze_query("内存限制 内存请求")
     assert analyzed.pieces == {"内存限制": ["内存", "存限", "限制"], "内存请求": ["存请", "请求"]}
+
+
+def test_unknown_segmenter_is_rejected():
+    import pytest
+
+    from bodycraft.query import analyze_query
+
+    with pytest.raises(ValueError, match="unknown segmenter"):
+        analyze_query("Pod", segmenter="nope")
+
+
+def test_jieba_gives_real_words_as_ordinary_terms():
+    import pytest
+
+    pytest.importorskip("jieba")
+    from bodycraft.query import analyze_query
+
+    analyzed = analyze_query("怎么把配置文件以文件的形式挂载进 Pod？", segmenter="jieba")
+    assert {"配置文件", "文件", "形式", "挂载", "Pod"} <= set(analyzed.terms)
+    assert "件以" not in analyzed.terms and "式挂" not in analyzed.terms  # no straddling pieces
+    assert not any(len(t) == 1 for t in analyzed.terms)  # one-character words are left out
+    assert analyzed.pieces == {}  # words are weighted on their own, not as a group
+    assert analyzed.terms[0] == "把配置文件以文件"  # the run itself is still a term
+
+
+def test_jieba_leaves_quoted_phrases_alone():
+    import pytest
+
+    pytest.importorskip("jieba")
+    from bodycraft.query import analyze
+
+    assert analyze('"配置文件挂载"', segmenter="jieba") == ["配置文件挂载"]

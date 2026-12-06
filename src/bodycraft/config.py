@@ -9,10 +9,15 @@ data, never code. This module is the only reader of that file.
   and default. An unknown name or a value out of range is an error; a parameter the
   file leaves out takes its default, and the default is part of the config, so the
   digest always describes what was actually used.
+- ``segmenter`` chooses how the query analysis splits Chinese (``query.py``): the
+  dictionary-free ``"bigram"`` default, or ``"jieba"`` dictionary words.
 - ``WeightConfig.digest`` is a short fingerprint of the weights alone. It goes into
   ``search_log.config_digest``, so every logged ranking can be traced back to the
   exact weights that produced it. Key order, whitespace and ``_note`` fields do not
-  change it; changing any weight does.
+  change it; changing any weight does. A setting added after results were first
+  published (today: ``segmenter``) enters the fingerprint only when it differs from its
+  default, so a configuration that does not use it keeps the fingerprint already
+  recorded in those results.
 - ``ConfigStore`` re-reads the file when it changes on disk, so a search always uses
   the current weights without a restart. If an edit leaves the file invalid, the
   store keeps serving the last good config and records the error instead of
@@ -28,6 +33,10 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
+
+from .query import SEGMENTERS
+
+DEFAULT_SEGMENTER = "bigram"
 
 # The six per-file match dimensions. File name and path are one retrieval path but
 # are scored separately, because a hit in the name is far stronger evidence.
@@ -48,15 +57,15 @@ class WeightConfig:
 
     profiles: Mapping[str, Mapping[str, float]]
     params: Mapping[str, float] = field(default_factory=dict)
+    segmenter: str = DEFAULT_SEGMENTER
 
     @property
     def digest(self) -> str:
         """16-hex-character fingerprint of the weights, independent of formatting."""
-        canonical = json.dumps(
-            {"profiles": self.profiles, "params": self.params},
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+        fingerprinted: Dict[str, Any] = {"profiles": self.profiles, "params": self.params}
+        if self.segmenter != DEFAULT_SEGMENTER:
+            fingerprinted["segmenter"] = self.segmenter
+        canonical = json.dumps(fingerprinted, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
@@ -74,7 +83,7 @@ def parse_config(raw: Any) -> WeightConfig:
     """Validate a decoded JSON document and return the weights it describes."""
     if not isinstance(raw, dict):
         raise ValueError("config: top level must be a JSON object")
-    unknown = [key for key in raw if key not in ("profiles", "params") and not key.startswith("_")]
+    unknown = [key for key in raw if key not in ("profiles", "params", "segmenter") and not key.startswith("_")]
     if unknown:
         raise ValueError(f"config: unknown top-level keys {unknown} (notes must start with '_')")
 
@@ -113,7 +122,11 @@ def parse_config(raw: Any) -> WeightConfig:
             raise ValueError(f"params.{key}: {number} is outside [{low}, {high}]")
         params[key] = number
 
-    return WeightConfig(profiles=profiles, params=params)
+    segmenter = raw.get("segmenter", DEFAULT_SEGMENTER)
+    if segmenter not in SEGMENTERS:
+        raise ValueError(f"segmenter: {segmenter!r} is not one of {SEGMENTERS}")
+
+    return WeightConfig(profiles=profiles, params=params, segmenter=segmenter)
 
 
 def load_config(path: str | Path) -> WeightConfig:

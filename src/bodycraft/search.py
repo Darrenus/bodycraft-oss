@@ -58,7 +58,7 @@ def _log_row(file: ScoredFile) -> dict:
 def search(
     conn: sqlite3.Connection, query: str, config: WeightConfig, *, log: bool = True
 ) -> SearchResult:
-    analyzed = analyze_query(query)
+    analyzed = analyze_query(query, segmenter=config.segmenter)
     weights, matches = retrieve(
         conn, analyzed.terms, analyzed.pieces, unit_share=config.params["unit_share"]
     )

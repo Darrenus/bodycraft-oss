@@ -30,6 +30,7 @@ from .evaluate import (
     evaluate,
     load_split,
     make_split,
+    parse_segmenters,
     parse_unit_shares,
     render_report,
     save_split,
@@ -245,14 +246,19 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
     config = load_config(args.config)
     try:
         shares = parse_unit_shares(args.unit_share, config.params["unit_share"])
+        segmenters = parse_segmenters(args.segmenter, config.segmenter)
     except ValueError as error:
-        out.write(f"--unit-share: {error}\n")
+        out.write(f"{error}\n")
         return 2
     chosen = set(split.halves[args.half])
     half = [q for q in questions if q.qid in chosen]
     with connect(args.db) as conn:
         n_files = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
-        runs = evaluate(conn, half, config, shares)
+        try:
+            runs = evaluate(conn, half, config, shares, segmenters)
+        except RuntimeError as error:  # an optional dependency is missing
+            out.write(f"{error}\n")
+            return 2
     sources = {
         "labels": _shown_path(args.file),
         "split": _shown_path(args.split),
@@ -307,6 +313,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--unit-share",
         default=",".join(f"{v:g}" for v in UNIT_SHARE_GRID),
         help="comma-separated values to try; the configured value is always included",
+    )
+    ev.add_argument(
+        "--segmenter",
+        help="comma-separated query segmenters to compare (bigram, jieba); the configured one is always included",
     )
     ev.add_argument("--detail", action="store_true", help="add the rank of the first relevant page per question")
     return parser

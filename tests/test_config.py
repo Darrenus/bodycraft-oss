@@ -129,3 +129,29 @@ def test_unknown_params_are_rejected():
 def test_params_out_of_range_are_rejected(value):
     with pytest.raises(ValueError, match="outside"):
         parse_config(_with_params({"unit_share": value}))
+
+
+def test_segmenter_defaults_to_bigram_and_keeps_old_fingerprints():
+    import copy
+    import json
+
+    import pytest
+
+    from bodycraft.config import parse_config
+
+    from conftest import REPO_CONFIG
+
+    raw = json.loads(REPO_CONFIG.read_text(encoding="utf-8"))
+    raw.pop("segmenter", None)
+    base = parse_config(raw)
+    assert base.segmenter == "bigram"
+    # The fingerprint recorded in eval/k8s-zh/results/ before segmenter existed.
+    assert base.digest == "7060ff9830225f12"
+    explicit = copy.deepcopy(raw)
+    explicit["segmenter"] = "bigram"
+    assert parse_config(explicit).digest == base.digest  # results already published keep their fingerprint
+    explicit["segmenter"] = "jieba"
+    assert parse_config(explicit).digest != base.digest
+    explicit["segmenter"] = "spaces"
+    with pytest.raises(ValueError, match="segmenter"):
+        parse_config(explicit)

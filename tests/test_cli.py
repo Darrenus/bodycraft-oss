@@ -106,3 +106,19 @@ def test_eval_refuses_labels_changed_after_the_split(tmp_path):
     labels.write_text(LABELS.replace("- 2 tasks/configure-cpu-limits.md", "- 1 tasks/configure-cpu-limits.md"), encoding="utf-8")
     code, out = run("eval", str(labels), "--split", str(split), "--db", db)
     assert code == 1 and "labels are frozen once split" in out
+
+
+def test_eval_can_compare_segmenters(tmp_path):
+    import pytest
+
+    pytest.importorskip("jieba")
+    db = str(tmp_path / "index.db")
+    run("index", str(CORPUS), "--db", db)
+    labels, split = tmp_path / "labels.md", tmp_path / "split.json"
+    labels.write_text(LABELS, encoding="utf-8")
+    run("split", str(labels), "--out", str(split), "--seed", "5")
+    code, out = run("eval", str(labels), "--split", str(split), "--db", db, "--unit-share", "0.5", "--segmenter", "bigram")
+    assert code == 0
+    assert "compared: jieba, bigram" in out and "| segmenter |" in out  # the configured one comes first
+    assert "| weights | 0.5 | bigram |" in out and "weights (bigram)" in out
+    assert "## Segmenters compared" in out and "bigram vs jieba (W/T/L)" in out
