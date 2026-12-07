@@ -5,10 +5,18 @@ into two halves, stratified by question type. Settings are chosen by looking at 
 tuning half only; the held-out half is run to report them, and nothing is chosen from
 its numbers. Questions that ask for the same thing in different words are kept in the
 same half, so a setting chosen on one wording is not scored on the other. The split
-is saved to a file together with the fingerprint of the labels it was made from. That file is never overwritten, and evaluation refuses to run when
-the labels no longer match it: labels are frozen before any result is seen, because a
-label edited after seeing results is fitted to them. For the same reason the seed is
-drawn once; re-drawing it until the halves look favourable would defeat the split.
+is saved to a file together with the fingerprint of the questions it covers. That file is
+never overwritten, and evaluation refuses to run when those questions no longer match it:
+labels are frozen before any result is seen, because a label edited after seeing results
+is fitted to them. For the same reason the seed is drawn once; re-drawing it until the
+halves look favourable would defeat the split.
+
+**Adding questions later.** Questions confirmed after a split was made are not in it and
+do not disturb it, so earlier reports can still be reproduced. They join through a new
+split that *extends* the old one (``extend_split``): every question already split stays
+in its half, and only the new ones are dealt. Re-splitting everything instead could move
+a question that settings were chosen on into the held-out half, where it would then
+score those settings.
 
 **Systems.**
 
@@ -75,6 +83,12 @@ class Split:
     labels_digest: str
     halves: Dict[str, List[str]]  # half -> question ids, sorted
     together: List[List[str]] = field(default_factory=list)  # groups kept in one half
+    extends: Optional[Dict[str, str]] = None  # {"file", "labels_digest"} of the split this one keeps
+
+
+def split_ids(split: Split) -> Set[str]:
+    """Every question id the split assigns to a half."""
+    return {qid for ids in split.halves.values() for qid in ids}
 
 
 def make_split(
@@ -88,6 +102,39 @@ def make_split(
     type; a tie goes to the smaller half, then to the tuning half.
     """
     questions = list(questions)
+    halves, groups = _deal(questions, seed, together, kept={})
+    return Split(seed, labels_digest(questions), halves, groups)
+
+
+def extend_split(
+    parent: Split,
+    questions: Iterable[LabelledQuestion],
+    seed: int,
+    together: Iterable[Iterable[str]] = (),
+    parent_file: str = "",
+) -> Split:
+    """A split of every confirmed question that keeps ``parent``'s halves as they are.
+
+    The questions in ``parent`` must be unchanged (``check_split``). Each stays in its
+    half; the questions confirmed since are dealt as ``make_split`` deals them, counting
+    the kept questions too, so the combined halves stay balanced by type. A group in
+    ``together`` that includes a kept question goes whole into that question's half.
+    """
+    questions = list(questions)
+    check_split(parent, questions)
+    kept = {qid: half for half, ids in parent.halves.items() for qid in ids}
+    if not [q for q in confirmed(questions) if q.qid not in kept]:
+        raise ValueError("no confirmed questions beyond those already split")
+    halves, groups = _deal(questions, seed, together, kept=kept)
+    groups = sorted(parent.together + groups)
+    origin = {"file": parent_file, "labels_digest": parent.labels_digest}
+    return Split(seed, labels_digest(questions), halves, groups, origin)
+
+
+def _deal(
+    questions: List[LabelledQuestion], seed: int, together: Iterable[Iterable[str]], kept: Mapping[str, str]
+) -> Tuple[Dict[str, List[str]], List[List[str]]]:
+    """Halves holding the ``kept`` assignments plus every other confirmed question."""
     qtype = {q.qid: q.qtype for q in confirmed(questions)}
     groups = sorted(sorted(set(group)) for group in together)
     seen: Set[str] = set()
@@ -98,18 +145,21 @@ def make_split(
         if seen & set(group):
             raise ValueError(f"{sorted(seen & set(group))} appear in more than one group")
         seen.update(group)
+        if len({kept[qid] for qid in group if qid in kept}) > 1:
+            raise ValueError(f"cannot keep {group} together: they were split into different halves")
 
     rng = random.Random(seed)
-    halves: Dict[str, List[str]] = {half: [] for half in HALVES}
+    halves: Dict[str, List[str]] = {half: [qid for qid in kept if kept[qid] == half] for half in HALVES}
     order = list(groups)
     rng.shuffle(order)
     for group in order:
-        smaller = min(HALVES, key=lambda h: (len(halves[h]), HALVES.index(h)))
-        halves[smaller].extend(group)
+        anchor = [kept[qid] for qid in group if qid in kept]
+        target = anchor[0] if anchor else min(HALVES, key=lambda h: (len(halves[h]), HALVES.index(h)))
+        halves[target].extend(qid for qid in group if qid not in kept)
 
     by_type: Dict[str, List[str]] = defaultdict(list)
     for qid, kind in qtype.items():
-        if qid not in seen:
+        if qid not in seen and qid not in kept:
             by_type[kind].append(qid)
     for kind in sorted(by_type):
         ids = sorted(by_type[kind])
@@ -120,7 +170,14 @@ def make_split(
                 key=lambda h: (sum(qtype[q] == kind for q in halves[h]), len(halves[h]), HALVES.index(h)),
             )
             halves[half].append(qid)
-    return Split(seed, labels_digest(questions), {h: sorted(ids) for h, ids in halves.items()}, groups)
+    return {h: sorted(ids, key=_natural) for h, ids in halves.items()}, groups
+
+
+def _natural(qid: str) -> Tuple[str, int, str]:
+    """Sort key that puts q99 before q100."""
+    head = qid.rstrip("0123456789")
+    digits = qid[len(head):]
+    return (head, int(digits) if digits else -1, qid)
 
 
 def save_split(path: str | Path, split: Split) -> None:
@@ -130,6 +187,7 @@ def save_split(path: str | Path, split: Split) -> None:
         "seed": split.seed,
         "labels_digest": split.labels_digest,
         "together": split.together,
+        **({"extends": split.extends} if split.extends else {}),
         **split.halves,
     }
     with open(path, "x", encoding="utf-8") as handle:  # "x" fails if the file exists
@@ -144,12 +202,17 @@ def load_split(path: str | Path) -> Split:
         str(raw["labels_digest"]),
         {half: list(raw[half]) for half in HALVES},
         [list(group) for group in raw.get("together", [])],
+        raw.get("extends"),
     )
 
 
 def check_split(split: Split, questions: Iterable[LabelledQuestion]) -> None:
-    """Raise ``SplitError`` unless the confirmed labels are exactly those the split was made from."""
-    current = labels_digest(questions)
+    """Raise ``SplitError`` unless the questions the split covers are confirmed and unchanged.
+
+    Questions confirmed after the split was made are not covered and do not affect it.
+    """
+    ids = split_ids(split)
+    current = labels_digest(q for q in questions if q.qid in ids)
     if current != split.labels_digest:
         raise SplitError(
             f"the confirmed labels have changed since the split was made "
@@ -315,6 +378,22 @@ def wins_ties_losses(run: SystemRun, reference: SystemRun, qids: Iterable[str]) 
     return wins, ties, losses
 
 
+def sign_test_p(wins: int, losses: int) -> float:
+    """Two-sided exact sign test on wins against losses, ties left out: the chance of a split
+    at least this lopsided if either side were equally likely to win each question."""
+    n = wins + losses
+    if n == 0:
+        return 1.0
+    tail = sum(math.comb(n, k) for k in range(min(wins, losses) + 1)) / 2 ** n
+    return min(1.0, 2 * tail)
+
+
+def _p(value: float) -> str:
+    if value < 0.001:
+        return "< 0.001"
+    return f"{value:.3f}" if value < 0.01 else f"{value:.2f}"
+
+
 def _cell(run: SystemRun, qids: Sequence[str], qtypes: Mapping[str, str], qtype: str) -> str:
     chosen = [q for q in qids if qtypes[q] == qtype]
     return f"{run.mean(chosen)['ndcg@10']:.3f}" if chosen else "–"
@@ -344,8 +423,11 @@ def render_report(
         f"# Evaluation: {half} half",
         "",
         f"- date: {datetime.now(timezone.utc).date().isoformat()}",
-        f"- labels: `{sources['labels']}`, digest `{split.labels_digest}`; {len(qids)} questions in this half",
-        f"- split: `{sources['split']}`, seed {split.seed}",
+        f"- labels: `{sources['labels']}`, digest `{split.labels_digest}`; {len(qids)} questions in this half"
+        + (f"; {sources['outside']} confirmed questions are not in this split" if sources.get("outside") else ""),
+        *([f"- subset: {sources['subset']}"] if sources.get("subset") else []),
+        f"- split: `{sources['split']}`, seed {split.seed}"
+        + (f"; extends `{split.extends['file']}` (digest `{split.extends['labels_digest']}`)" if split.extends else ""),
         f"- index: `{sources['db']}`, {sources['files']} files",
         f"- weights: `{sources['config']}`, digest `{config.digest}`; configured unit_share {configured:g}, "
         f"segmenter {config.segmenter}" + (f"; compared: {', '.join(segmenters)}" if compared else ""),
@@ -358,10 +440,12 @@ def render_report(
         "questions whose first place was shared and then broken by path. W/T/L compares each "
         f"system's NDCG@10 question by question with the configured weights at unit_share {configured:g}"
         + (f" and segmenter {config.segmenter}" if compared else "")
-        + ": on a few dozen questions, a gap in the means that rests on two or three questions is not a finding.",
+        + ": on a few dozen questions, a gap in the means that rests on two or three questions is not a finding. "
+        "p is a two-sided sign test on the wins and losses, ties left out; with many rows, some small p values "
+        "are expected by chance.",
         "",
-        "| system | unit_share | " + ("segmenter | " if compared else "") + "NDCG@10 | MRR | Hit@1 | Hit@10 | P@10 | ties@1 | W/T/L |",
-        "|---|---|" + ("---|" if compared else "") + "---|---|---|---|---|---|---|",
+        "| system | unit_share | " + ("segmenter | " if compared else "") + "NDCG@10 | MRR | Hit@1 | Hit@10 | P@10 | ties@1 | W/T/L | p |",
+        "|---|---|" + ("---|" if compared else "") + "---|---|---|---|---|---|---|---|",
     ]
     reference = next(
         r for r in runs if r.system == "weights" and r.unit_share == configured and r.segmenter == config.segmenter
@@ -370,11 +454,15 @@ def render_report(
         m = run.mean(qids)
         share = "–" if run.unit_share is None else f"{run.unit_share:g}"
         tied = sum(1 for q in qids if q in run.tied)
-        wtl = "–" if run is reference else "/".join(str(n) for n in wins_ties_losses(run, reference, qids))
+        if run is reference:
+            wtl = p_cell = "–"
+        else:
+            w, t, l = wins_ties_losses(run, reference, qids)
+            wtl, p_cell = f"{w}/{t}/{l}", _p(sign_test_p(w, l))
         lines.append(
             f"| {run.system} | {share} | " + (f"{run.segmenter} | " if compared else "")
             + f"{m['ndcg@10']:.3f} | {m['mrr']:.3f} | {m['hit@1']:.3f} "
-            f"| {m['hit@10']:.3f} | {m['p@10']:.3f} | {tied}/{len(qids)} | {wtl} |"
+            f"| {m['hit@10']:.3f} | {m['p@10']:.3f} | {tied}/{len(qids)} | {wtl} | {p_cell} |"
         )
 
     at_configured = [r for r in runs if r.unit_share in (None, configured)]
@@ -387,8 +475,8 @@ def render_report(
             f"W/T/L here compares each system under another segmenter with the same system under {config.segmenter}.",
             "",
             "| system | " + " | ".join(f"NDCG@10 {seg}" for seg in segmenters) + " | "
-            + " | ".join(f"{seg} vs {config.segmenter} (W/T/L)" for seg in others) + " |",
-            "|---|" + "---|" * (len(segmenters) + len(others)),
+            + " | ".join(f"{seg} vs {config.segmenter} (W/T/L) | p" for seg in others) + " |",
+            "|---|" + "---|" * (len(segmenters) + 2 * len(others)),
         ]
         for system in SYSTEMS:
             by_seg = {r.segmenter: r for r in at_configured if r.system == system}
@@ -396,7 +484,9 @@ def render_report(
                 continue
             base = by_seg[config.segmenter]
             cells = [f"{by_seg[seg].mean(qids)['ndcg@10']:.3f}" for seg in segmenters]
-            cells += ["/".join(str(n) for n in wins_ties_losses(by_seg[seg], base, qids)) for seg in others]
+            for seg in others:
+                w, t, l = wins_ties_losses(by_seg[seg], base, qids)
+                cells += [f"{w}/{t}/{l}", _p(sign_test_p(w, l))]
             lines.append(f"| {system} | " + " | ".join(cells) + " |")
     types = sorted(set(qtypes.values()))
     counts = {t: sum(1 for q in qids if qtypes[q] == t) for t in types}

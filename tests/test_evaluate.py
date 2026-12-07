@@ -9,6 +9,7 @@ from bodycraft.evaluate import (
     best_share,
     check_split,
     evaluate,
+    extend_split,
     first_relevant,
     load_split,
     make_split,
@@ -16,11 +17,15 @@ from bodycraft.evaluate import (
     rank_by_path,
     rrf,
     save_split,
+    sign_test_p,
+    split_ids,
 )
-from bodycraft.labels import LabelledQuestion, labels_digest, parse_labels
+from bodycraft.labels import LabelledQuestion, labels_digest, load_labels, parse_labels
 from bodycraft.retrieve import FileMatch
 
 from conftest import REPO_CONFIG
+
+EVAL_SET = REPO_CONFIG.parents[1] / "eval" / "k8s-zh"
 
 
 def question(qid, qtype="term", confirmed=True, gains=None, text="Pod？"):
@@ -97,6 +102,57 @@ def test_split_file_is_made_once_and_tied_to_the_labels(tmp_path):
         check_split(loaded, [question("q01", gains={"b.md": 2.0}), question("q02")])
 
 
+def test_published_split_is_reproduced_from_its_seed():
+    """The committed split must still come out of make_split, or its reports could not be rebuilt."""
+    published = load_split(EVAL_SET / "split.json")
+    questions = [q for q in load_labels(EVAL_SET / "questions.md") if q.qid in split_ids(published)]
+    again = make_split(questions, published.seed, published.together)
+    assert again.halves == published.halves and again.labels_digest == published.labels_digest
+
+
+def test_extending_keeps_every_earlier_question_in_its_half():
+    old = [question(f"t{i}", "term") for i in range(4)] + [question(f"h{i}", "howto") for i in range(2)]
+    parent = make_split(old, seed=1)
+    new = [question(f"t{i}", "term") for i in range(4, 8)] + [question(f"p{i}", "paraphrase") for i in range(4)]
+    everything = old + new + [question("draft", "term", confirmed=False)]
+    child = extend_split(parent, everything, seed=9, parent_file="split.json")
+    for half in ("tuning", "heldout"):
+        assert set(parent.halves[half]) <= set(child.halves[half])
+        assert sum(q.startswith("t") for q in child.halves[half]) == 4  # balanced over old and new
+        assert sum(q.startswith("p") for q in child.halves[half]) == 2
+    assert split_ids(child) == {q.qid for q in everything if q.confirmed}
+    assert child.extends == {"file": "split.json", "labels_digest": parent.labels_digest}
+    assert child.labels_digest == labels_digest(everything)
+    check_split(parent, everything)  # questions added later do not disturb the earlier split
+    check_split(child, everything)
+
+
+def test_extending_follows_and_guards_the_earlier_halves():
+    old = [question(f"q0{i}", "term") for i in range(1, 5)]
+    parent = make_split(old, seed=1)
+    tuned, held = parent.halves["tuning"][0], parent.halves["heldout"][0]
+    new = old + [question("q05", "paraphrase"), question("q06", "paraphrase")]
+    child = extend_split(parent, new, seed=2, together=[[tuned, "q05"]])
+    assert "q05" in child.halves["tuning"]  # a rewording joins the half of the question it rewords
+    with pytest.raises(ValueError, match="different halves"):
+        extend_split(parent, new, seed=2, together=[[tuned, held]])
+    with pytest.raises(ValueError, match="beyond those already split"):
+        extend_split(parent, old, seed=2)
+    with pytest.raises(SplitError, match="frozen"):
+        extend_split(parent, [question("q01", gains={"b.md": 2.0})] + new[1:], seed=2)
+
+
+def test_split_ids_sort_naturally(tmp_path):
+    questions = [question(f"q{i:02d}") for i in range(95, 100)] + [question(f"q{i}") for i in range(100, 103)]
+    split = make_split(questions, seed=4)
+    for ids in split.halves.values():
+        assert ids == sorted(ids, key=lambda qid: int(qid[1:]))
+    path = tmp_path / "split-2.json"
+    child = extend_split(make_split(questions[:4], seed=4), questions, seed=5, parent_file="split.json")
+    save_split(path, child)
+    assert load_split(path) == child
+
+
 def test_rank_by_path_drops_misses_and_breaks_ties_by_path():
     matches = [match("b.md", fts=0.5), match("a.md", fts=0.5), match("c.md", fts=0.9), match("d.md", section=1.0)]
     assert rank_by_path(matches, "fts") == [("c.md", 0.9), ("a.md", 0.5), ("b.md", 0.5)]
@@ -168,3 +224,12 @@ def test_segmenter_names_are_checked():
     assert parse_segmenters(None, "bigram") == ["bigram"]
     with pytest.raises(ValueError):
         parse_segmenters("spaces", "bigram")
+
+
+def test_sign_test_matches_the_published_values():
+    assert sign_test_p(0, 0) == 1.0 and sign_test_p(3, 3) == 1.0
+    assert sign_test_p(9, 3) == pytest.approx(0.146, abs=1e-3)  # README: 0.15
+    assert sign_test_p(14, 9) == pytest.approx(0.405, abs=1e-3)  # README: 0.41
+    assert sign_test_p(2, 10) == pytest.approx(0.0386, abs=1e-4)  # README: 0.04
+    assert sign_test_p(5, 13) == sign_test_p(13, 5) == pytest.approx(0.0963, abs=1e-4)
+    assert sign_test_p(0, 19) < 0.001

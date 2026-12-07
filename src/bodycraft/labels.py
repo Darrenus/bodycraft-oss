@@ -10,7 +10,8 @@ The file is the single source of truth for the evaluation set. Each question loo
 The heading carries an id, a question type and a confirmation box. The line after it is
 the question. Each ``- <grade> <path>`` line is a relevance judgement: 2 answers the
 question, 1 is partial or background; anything after the path is a note for the reader.
-Pages not listed count as not relevant.
+Pages not listed count as not relevant. A top-level ``# heading`` starts a new section:
+the prose under it, up to the next question, is for the reader.
 
 Only questions whose box is ticked are *confirmed*: a person has checked their labels.
 Unconfirmed questions are drafts and must not be evaluated as human judgements.
@@ -63,6 +64,9 @@ def parse_labels(text: str) -> List[LabelledQuestion]:
 
     for number, raw in enumerate(text.splitlines(), start=1):
         line = raw.strip()
+        if line.startswith("# "):
+            current = None  # a new section; its prose is not part of any question
+            continue
         if line.startswith("## "):
             heading = _HEADING.match(line)
             if heading is None:

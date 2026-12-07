@@ -5,6 +5,7 @@
     bodycraft search --db index.db          # one query per line from stdin, or a prompt
     bodycraft labels eval/k8s-zh/questions.md --db index.db   # check a label file
     bodycraft split eval/k8s-zh/questions.md --out eval/k8s-zh/split.json --seed N
+    bodycraft split eval/k8s-zh/questions.md --extend eval/k8s-zh/split.json --out eval/k8s-zh/split-2.json --seed N
     bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split.json --db index.db
 
 In the prompt mode the weights file is re-read whenever it changes, so the effect of a
@@ -27,6 +28,7 @@ from .evaluate import (
     UNIT_SHARE_GRID,
     SplitError,
     check_split,
+    extend_split,
     evaluate,
     load_split,
     make_split,
@@ -34,6 +36,7 @@ from .evaluate import (
     parse_unit_shares,
     render_report,
     save_split,
+    split_ids,
 )
 from .fts import like_pattern
 from .ingest import DEFAULT_MAX_CHUNK_CHARS, ingest_corpus
@@ -205,10 +208,23 @@ def _cmd_split(args: argparse.Namespace, out: TextIO) -> int:
     if not confirmed(questions):
         out.write("no confirmed questions to split\n")
         return 1
+    groups = [group.split(",") for group in args.together]
+    parent = None
+    if args.extend:
+        if not Path(args.extend).exists():
+            out.write(f"no split file at {args.extend}\n")
+            return 2
+        parent = load_split(args.extend)
     try:
-        split = make_split(questions, args.seed, [group.split(",") for group in args.together])
+        if parent is None:
+            split = make_split(questions, args.seed, groups)
+        else:
+            split = extend_split(parent, questions, args.seed, groups, parent_file=Path(args.extend).name)
+    except SplitError as error:
+        out.write(f"{args.extend}: {error}\n")
+        return 1
     except ValueError as error:
-        out.write(f"--together: {error}\n")
+        out.write(f"{error}\n")
         return 2
     try:
         save_split(args.out, split)
@@ -220,6 +236,12 @@ def _cmd_split(args: argparse.Namespace, out: TextIO) -> int:
         + ", ".join(f"{half} {len(split.halves[half])}" for half in HALVES)
         + f"; labels digest {split.labels_digest} -> {args.out}\n"
     )
+    if parent is not None:
+        out.write(
+            f"kept {sum(len(ids) for ids in parent.halves.values())} questions from {Path(args.extend).name} in their halves: "
+            + ", ".join(f"{half} {len(parent.halves[half])}" for half in HALVES)
+            + "\n"
+        )
     return 0
 
 
@@ -252,6 +274,24 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
         return 2
     chosen = set(split.halves[args.half])
     half = [q for q in questions if q.qid in chosen]
+    subset = ""
+    if args.only_new:
+        if not split.extends:
+            out.write("--only-new needs a split made with `bodycraft split --extend`\n")
+            return 2
+        parent_path = Path(args.split).parent / split.extends["file"]
+        if not parent_path.exists():
+            out.write(f"no split file at {parent_path}, which {args.split} extends\n")
+            return 2
+        parent = load_split(parent_path)
+        if parent.labels_digest != split.extends["labels_digest"]:
+            out.write(f"{parent_path} is not the split that {args.split} extends\n")
+            return 1
+        earlier = split_ids(parent)
+        half = [q for q in half if q.qid not in earlier]
+        subset = f"only the questions added after `{split.extends['file']}`; the rest of this half is left out"
+    covered = split_ids(split)
+    outside = [q for q in confirmed(questions) if q.qid not in covered]
     with connect(args.db) as conn:
         n_files = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
         try:
@@ -265,6 +305,8 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
         "db": _shown_path(args.db),
         "config": _shown_path(args.config),
         "files": str(n_files),
+        "outside": str(len(outside)) if outside else "",
+        "subset": subset,
     }
     out.write(render_report(runs, half, half=args.half, split=split, config=config, sources=sources, detail=args.detail))
     return 0
@@ -296,6 +338,11 @@ def build_parser() -> argparse.ArgumentParser:
     split.add_argument("--out", required=True, help="split file to create; an existing file is never replaced")
     split.add_argument("--seed", type=int, required=True, help="drawn once, before any evaluation")
     split.add_argument(
+        "--extend",
+        metavar="SPLIT",
+        help="keep every question of this earlier split in its half and deal only the questions confirmed since",
+    )
+    split.add_argument(
         "--together",
         action="append",
         default=[],
@@ -317,6 +364,11 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument(
         "--segmenter",
         help="comma-separated query segmenters to compare (bigram, jieba); the configured one is always included",
+    )
+    ev.add_argument(
+        "--only-new",
+        action="store_true",
+        help="score only the questions this split added to the split it extends",
     )
     ev.add_argument("--detail", action="store_true", help="add the rank of the first relevant page per question")
     return parser

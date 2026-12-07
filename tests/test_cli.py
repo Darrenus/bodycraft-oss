@@ -108,6 +108,33 @@ def test_eval_refuses_labels_changed_after_the_split(tmp_path):
     assert code == 1 and "labels are frozen once split" in out
 
 
+def test_split_can_be_extended_with_questions_confirmed_later(tmp_path):
+    db = str(tmp_path / "index.db")
+    run("index", str(CORPUS), "--db", db)
+    labels, split, split2 = tmp_path / "labels.md", tmp_path / "split.json", tmp_path / "split-2.json"
+    extra = (
+        "\n## q05 · paraphrase · [ ] confirmed\n容器内存不够被杀\n- 2 tasks/configure-memory-limits.md\n"
+        "\n## q06 · paraphrase · [ ] confirmed\n容器 CPU 不够用\n- 2 tasks/configure-cpu-limits.md\n"
+    )
+    labels.write_text(LABELS + extra, encoding="utf-8")
+    run("split", str(labels), "--out", str(split), "--seed", "5")
+    code, out = run("split", str(labels), "--extend", str(split), "--out", str(split2), "--seed", "6")
+    assert code == 2 and "beyond those already split" in out  # drafts are not split
+
+    labels.write_text(LABELS + extra.replace("[ ]", "[x]"), encoding="utf-8")
+    code, out = run("eval", str(labels), "--split", str(split), "--db", db, "--unit-share", "0.5")
+    assert code == 0 and "2 confirmed questions are not in this split" in out
+    code, out = run("split", str(labels), "--extend", str(split), "--out", str(split2), "--seed", "6")
+    assert code == 0 and "split 6 confirmed questions" in out and "kept 4 questions from split.json" in out
+    code, out = run("eval", str(labels), "--split", str(split2), "--db", db, "--unit-share", "0.5")
+    assert code == 0 and "3 questions in this half" in out and "extends `split.json`" in out
+    assert "not in this split" not in out
+    code, out = run("eval", str(labels), "--split", str(split2), "--db", db, "--unit-share", "0.5", "--only-new")
+    assert code == 0 and "1 questions in this half" in out and "added after `split.json`" in out
+    code, out = run("eval", str(labels), "--split", str(split), "--db", db, "--only-new")
+    assert code == 2 and "--extend" in out
+
+
 def test_eval_can_compare_segmenters(tmp_path):
     import pytest
 

@@ -12,9 +12,9 @@ of intuition.
 > evaluation harness run end to end on a real corpus, from the command line. The vector and
 > entity-graph paths and the weight search are next. Every claim below is labelled either
 > **[design]** — intended behaviour, not yet built — or **[built]** — implemented and
-> covered by tests. Relevance numbers come from a 39-question set over a public corpus:
-> settings were chosen on one half, and the other half was run once to report them
-> (see [Evaluation](#evaluation)).
+> covered by tests. Relevance numbers come from a question set over a public corpus, 39
+> questions in the first round and 99 in the second: settings are chosen on one half, and
+> the other half is run once to report them (see [Evaluation](#evaluation)).
 
 > **Where the idea comes from.** This is a from-scratch re-implementation of the retrieval
 > design of BodyCraft, an internal engineering-document search system at SAIC Motor, where I
@@ -123,19 +123,30 @@ The plan, following the approach credited above:
 
 ## Evaluation
 
-**The question set.** [built] `eval/k8s-zh/questions.md` holds 40 questions over the Chinese
-Kubernetes docs, of five kinds: the docs' own terms, task questions, paraphrases that avoid
-the docs' wording, command or field names, and symptoms. Each lists the relevant pages,
-graded 2 (answers it) or 1 (partial or background). A model drafted the questions and
-labels from page titles, without running bodycraft, and a person checked them; 39 were
-confirmed, and only confirmed questions are evaluated. The reviewer accepted every drafted
-label, so the set is one checked reading of the pages, not two independent ones.
+**The question set.** [built] `eval/k8s-zh/questions.md` holds 100 questions over the
+Chinese Kubernetes docs, of five kinds: the docs' own terms, task questions, paraphrases
+that avoid the docs' wording, command or field names, and symptoms. Each lists the relevant
+pages, graded 2 (answers it) or 1 (partial or background). A model drafted the questions
+and labels without running bodycraft, and a person checked them; 99 were confirmed, and
+only confirmed questions are evaluated. The reviewer accepted every drafted label in both
+batches, so the set is one checked reading of the pages, not two independent ones.
 
-**The protocol.** [built] The confirmed labels are split once into a tuning half (20) and a
-held-out half (19), stratified by kind, with pairs that ask the same thing in different
+**Growing the set.** [built] 39 questions cannot tell apart gaps of a few points (see the
+segmenter comparison below), so a second batch of 60 was added (q41–q100). Its topics were not picked by hand: `scripts/draw_targets.py` draws the
+pages to write for at random, with a recorded seed, from fixed rules, because whoever picks
+topics can lean towards what the system already finds or misses. Every page looked at is
+logged with its outcome in [`eval/k8s-zh/draw-batch2.md`](eval/k8s-zh/draw-batch2.md).
+Adding questions changes no earlier split, so the first-round reports below can still be
+rebuilt from `split.json`.
+
+**The protocol.** [built] The first 39 confirmed labels were split once into a tuning half
+(20) and a held-out half (19), stratified by kind, with pairs that ask the same thing in different
 words kept in one half (`eval/k8s-zh/split.json`). The split records a fingerprint of the
 labels, and `bodycraft eval` refuses to run once they have changed. Settings are chosen on
-the tuning half; the held-out half is run after the choices are committed.
+the tuning half; the held-out half is run after the choices are committed. Questions
+confirmed later join through `bodycraft split --extend`, which keeps every question already
+split in its half and deals only the new ones: re-splitting everything could move a
+question that settings were chosen on into the held-out half.
 
 ```
 bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split.json --db data/k8s-zh.db --detail
@@ -235,6 +246,59 @@ weights at 0.5 with jieba against the same with bigram pieces. Full report:
   weights. Settling it needs more questions, or a segmenter setting inside the weight
   search, chosen on tuning data like everything else.
 
+**Second round: 99 questions.** With batch 2 reviewed (all 60 confirmed, every drafted
+label accepted unchanged), the split was extended once (`eval/k8s-zh/split-2.json`, seed
+20261207): tuning 50, held-out 49, about ten of each kind in each half, every batch-1
+question in the half it was in. These rules were written before the tuning run:
+
+1. Each shipped setting is compared with its alternatives under the configured weights on
+   the 50 tuning questions: first `unit_share` 0.5 against 0, 0.25, 0.75 and 1 (with the
+   shipped segmenter), then jieba against bigram pieces (at the resulting `unit_share`).
+   A setting changes only if an alternative wins more questions than it loses, with a
+   two-sided sign test p below 0.05, and has a higher mean NDCG@10. Otherwise it stays.
+   The bar is higher than the one jieba was adopted on, because that gain (p = 0.15 on 20
+   questions) did not replicate.
+2. Every other system is run on the held-out half at its best `unit_share` on the tuning
+   half, as before.
+3. The held-out half is then run once, after the choices are committed. Fixed comparisons:
+   the configured weights against rank fusion, against each single path, and against the
+   other segmenter. They are reported on all 49 held-out questions and, separately, on the
+   30 from batch 2: the other 19 have been reported on twice already, so only the 30 are
+   untouched by anything seen so far.
+
+```
+bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --db data/k8s-zh.db --segmenter bigram --detail
+```
+
+**Tuning half, 50 questions: nothing changes.** Full report:
+[`eval/k8s-zh/results/tuning-2.md`](eval/k8s-zh/results/tuning-2.md). The configured weights
+with jieba, at each `unit_share`:
+
+| `unit_share` | NDCG@10 | vs 0.5, per question (W/T/L) | sign test p |
+|---|---|---|---|
+| 0 | 0.563 | 7/17/26 | 0.001 |
+| 0.25 | 0.583 | 8/21/21 | 0.02 |
+| 0.5 (shipped) | 0.622 | – | – |
+| 0.75 | 0.638 | 15/25/10 | 0.42 |
+| 1 | 0.636 | 14/20/16 | 0.86 |
+
+- `unit_share` stays 0.5. 0.75 is ahead on 15 questions and behind on 10, far from the bar.
+  Counting terms anywhere in a file (0) is worse again, as in the first round, and so is
+  0.25.
+- The segmenter stays jieba. Under the weights, bigram pieces win 11 questions and lose 23
+  (p = 0.06): the alternative does not even win more often than it loses. jieba is ahead on
+  the 20 earlier tuning questions (9 against 3) and on the 30 new ones (14 against 8),
+  where the 19 earlier held-out questions had it level (5 against 6). The held-out half
+  will check again.
+- Not a choice, but written down before the held-out run: on this half the weights beat
+  rank fusion at its best `unit_share` (27 questions against 13, p = 0.04). Section titles
+  alone at their best come closer (the weights win 24 and lose 15, p = 0.20).
+- Paraphrases are the weak kind: NDCG@10 is 0.28 on the 10 tuning paraphrases and 0.56 to
+  0.78 on the other kinds. With ten questions per kind, that is no longer a swing of four.
+
+Held-out settings, by rule 2, all with jieba: configured weights 0.5, section titles 0.25,
+full text 0.75, rank fusion 1.
+
 ## Architecture
 
 ```
@@ -307,6 +371,7 @@ explained cannot be tuned.
 ```
 config/strategy_weights.json   weights per profile and params (hand-set, untuned)  [built]
 scripts/fetch_k8s_zh.sh        fetch the pinned sample corpus                      [built]
+scripts/draw_targets.py        draw pages for new questions, at random             [built]
 src/bodycraft/
   schema.py     SQLite schema: chunks, section index, entities, search log     [built]
   config.py     load, validate, fingerprint and hot-reload the weights         [built]
@@ -323,7 +388,8 @@ src/bodycraft/
   evaluate.py   the split, single paths, rank fusion, configured weights       [built]
   tune.py       grid search, then genetic algorithm                            [design]
   ablate.py     path-off ablations                                             [design]
-eval/k8s-zh/    questions.md (labels), split.json, results/                     [built]
+eval/k8s-zh/    questions.md (labels), split.json, split-2.json, results/       [built]
+                draw-batch2.md: how batch 2's pages were drawn
 tests/          one test module per source module; fixtures/corpus is a six-file sample
 ```
 
@@ -341,6 +407,9 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] Report on the held-out half
 - [x] Compare the bigram fallback with dictionary segmentation (jieba) on the tuning half (jieba kept)
 - [x] Report that comparison on the held-out half (no difference under the configured weights)
+- [x] Extendable splits, and a second batch of 60 questions drafted for randomly drawn pages
+- [x] Review batch 2, extend the split, re-run the tuning comparisons on 50 questions (nothing changes)
+- [ ] Report on the 49 held-out questions, and on the 30 of them no result has been seen for
 - [ ] Vector and entity-graph paths
 - [ ] Grid search, then a genetic algorithm with multi-run variance reporting
 - [ ] Ablation report

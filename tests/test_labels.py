@@ -1,6 +1,6 @@
 import pytest
 
-from bodycraft.labels import LabelFileError, confirmed, load_labels, parse_labels, unknown_paths
+from bodycraft.labels import LabelFileError, confirmed, labels_digest, load_labels, parse_labels, unknown_paths
 
 GOOD = """# Title
 
@@ -67,3 +67,14 @@ def test_the_shipped_question_file_parses():
     questions = load_labels(REPO_CONFIG.parents[1] / "eval" / "k8s-zh" / "questions.md")
     assert len(questions) >= 30
     assert len({q.qid for q in questions}) == len(questions)
+
+
+def test_a_section_heading_ends_the_question_before_it():
+    text = (
+        "# Batch 1\n## q01 · term · [x] confirmed\n持久卷？\n- 2 a.md\n\n"
+        "# Batch 2\nHow this batch was drafted, in prose.\n\n"
+        "## q02 · term · [ ] confirmed\n草稿？\n- 1 b.md\n"
+    )
+    questions = parse_labels(text)
+    assert [q.qid for q in questions] == ["q01", "q02"] and questions[0].gains == {"a.md": 2.0}
+    assert labels_digest(questions) == labels_digest(parse_labels(text.replace("in prose", "differently")))
