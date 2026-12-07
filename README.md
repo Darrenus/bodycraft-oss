@@ -152,8 +152,54 @@ question that settings were chosen on into the held-out half.
 bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split.json --db data/k8s-zh.db --detail
 ```
 
-**Result: the held-out half (19 questions).** Run once, after the choices below were
-committed, with the bigram query analysis that was configured then (fingerprint
+**Result: the held-out half of the second round (49 questions).** Run once, after the
+settings were committed (commit `bc13dd4`), with the shipped configuration (jieba,
+`unit_share` 0.5, fingerprint `68304e49e44b5c6d`) and every other system at its best
+`unit_share` on the 50 tuning questions; how those were chosen is under *Second round*
+below. The 30 batch-2 questions are also reported on their own, because no result on them
+had been seen before. Full reports:
+[`heldout-2.md`](eval/k8s-zh/results/heldout-2.md) (49),
+[`heldout-2-new.md`](eval/k8s-zh/results/heldout-2-new.md) (30).
+
+| system (`unit_share`) | NDCG@10 | Hit@1 | Hit@10 | vs weights (W/T/L) | p | NDCG@10, 30 new | vs weights, 30 new | p |
+|---|---|---|---|---|---|---|---|---|
+| configured weights (0.5) | 0.606 | 0.57 | 0.90 | – | – | 0.601 | – | – |
+| rank fusion of the four paths (1) | 0.502 | 0.43 | 0.80 | 7/12/30 | < 0.001 | 0.494 | 3/9/18 | 0.001 |
+| section titles alone (0.25) | 0.495 | 0.47 | 0.82 | 10/9/30 | 0.002 | 0.492 | 5/6/19 | 0.007 |
+| full text alone (0.75) | 0.469 | 0.39 | 0.84 | 12/5/32 | 0.004 | 0.481 | 8/4/18 | 0.08 |
+| file name alone | 0.159 | 0.16 | 0.37 | 3/5/41 | < 0.001 | 0.168 | 1/4/25 | < 0.001 |
+| directory path alone | 0.029 | 0.02 | 0.10 | 0/5/44 | < 0.001 | 0.037 | 0/4/26 | < 0.001 |
+
+Six comparisons were fixed in advance (these five and the segmenter), so a p value has to
+be below about 0.008 to count after a Bonferroni correction.
+
+- **Hand-set weights beat rank fusion.** They win 30 questions and lose 7 (p < 0.001), and
+  18 against 3 on the 30 untouched questions. The first round could not tell (5/1/13 on 19
+  questions, p = 0.10). A plausible reason, not tested: fusion gives every path an equal
+  vote, including the directory path, which alone almost never finds a relevant page; the
+  weights give it little say. Beating rank fusion stays the bar for the weight search, and
+  a fusion of only the paths that work would be a fairer baseline to add, chosen on tuning
+  data.
+- **Combining the paths beats any single path,** now clearly against section titles too
+  (30 against 10, p = 0.002; 19 against 5 on the new 30). Against full text alone the
+  result rests partly on the earlier questions: 32 against 12 on all 49, 18 against 8
+  (p = 0.08) on the new 30.
+- **The segmenters are level again on held-out data.** Under the weights, bigram pieces win
+  12 questions and lose 16 (p = 0.57), and 6 against 11 on the new 30. jieba stays, as the
+  rules say, but whether it matters is unsettled: ahead on tuning (23 against 11), level in
+  both held-out runs.
+- **`unit_share`:** 0 is worse for the third time (it wins 9 and loses 24 against 0.5,
+  p = 0.01). 0.75 is slightly ahead here (15 against 6) as on tuning (15 against 10), never
+  by enough to clear the bar on tuning data. It stays 0.5; the weight search will treat it
+  as one more parameter.
+- **Paraphrases score lowest in both halves, but the held-out gap is small:** 0.45, against
+  0.51 for task questions, 0.52 for symptoms and 0.76 to 0.78 for terms and identifiers. On
+  tuning the paraphrases scored 0.28. The literal paths' weakness is real but smaller and
+  more variable than the first round's four questions per kind suggested.
+
+**First round, held-out half (19 questions).** The second round settles two of its open
+points: the weights do beat rank fusion, and combining beats section titles alone. Run
+once, after the choices below were committed, with the bigram query analysis that was configured then (fingerprint
 `7060ff9830225f12`; the segmenter comparison further down came later). Full report:
 [`eval/k8s-zh/results/heldout.md`](eval/k8s-zh/results/heldout.md).
 
@@ -409,7 +455,8 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] Report that comparison on the held-out half (no difference under the configured weights)
 - [x] Extendable splits, and a second batch of 60 questions drafted for randomly drawn pages
 - [x] Review batch 2, extend the split, re-run the tuning comparisons on 50 questions (nothing changes)
-- [ ] Report on the 49 held-out questions, and on the 30 of them no result has been seen for
+- [x] Report on the 49 held-out questions, and on the 30 of them no result had been seen for (weights beat rank fusion; segmenters level)
+- [ ] A rank-fusion baseline over only the paths that work, chosen on tuning data
 - [ ] Vector and entity-graph paths
 - [ ] Grid search, then a genetic algorithm with multi-run variance reporting
 - [ ] Ablation report
