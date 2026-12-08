@@ -38,6 +38,7 @@ from .evaluate import (
     SYSTEMS,
     VARIANT_PREFIX,
     WEIGHTS_PREFIX,
+    ablation_systems,
     check_pairs,
     evaluate,
     fusion_name,
@@ -343,6 +344,7 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
         systems = (SYSTEMS if args.vector else LITERAL_PATHS + ("rrf", "weights")) + tuple(map(fusion_name, fusions))
         systems += tuple(WEIGHTS_PREFIX + name for name, _, _ in others)
         systems += tuple(VARIANT_PREFIX + form for form in list(dict.fromkeys(forms))[1:] if args.vector)
+        systems += ablation_systems(config, args.vector) if args.ablate else ()
         check_pairs(pairs, systems, shares)
     except ValueError as error:
         out.write(f"{error}\n")
@@ -383,7 +385,7 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
                 )
             runs = evaluate(
                 conn, half, config, shares, segmenters, fusions, vectors, forms if args.vector else None,
-                [(name, other) for name, other, _ in others],
+                [(name, other) for name, other, _ in others], ablate=args.ablate,
             )
         except (ImportError, RuntimeError, ValueError) as error:  # a missing dependency or vectors; a weights file that does not fit
             out.write(f"{error}\n")
@@ -622,6 +624,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="NAME=PATH",
         help="also score with another weights file, as system weights:NAME (repeatable)",
+    )
+    ev.add_argument(
+        "--ablate",
+        action="store_true",
+        help="also switch each path and each profile of the configured weights off in turn, at the configured unit_share",
     )
     ev.add_argument("--detail", action="store_true", help="add the rank of the first relevant page per question")
 

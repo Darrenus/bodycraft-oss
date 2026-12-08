@@ -168,6 +168,22 @@ def test_eval_can_fuse_chosen_paths(tmp_path):
     assert code == 2 and "at least two" in out
 
 
+def test_eval_can_switch_each_component_off(tmp_path):
+    db = str(tmp_path / "index.db")
+    run("index", str(CORPUS), "--db", db)
+    labels, split = tmp_path / "labels.md", tmp_path / "split.json"
+    labels.write_text(LABELS, encoding="utf-8")
+    run("split", str(labels), "--out", str(split), "--seed", "5")
+    base = ("eval", str(labels), "--split", str(split), "--db", db, "--unit-share", "0,1")
+    code, out = run(*base, "--ablate", "--pair", "weights-file_path@0.5,weights@0.5")
+    assert code == 0, out
+    assert "## Ablation (unit_share 0.5)" in out and "| weights | fts | path | " in out
+    assert "| weights | precise | profile | " in out and "| weights-fts |" not in out.split("## Ablation")[0]
+    assert "| weights-fts u=" not in out and "| weights-file_path u=0.5 | weights u=0.5 |" in out
+    code, out = run(*base, "--pair", "weights-fts@0.5,weights@0.5")
+    assert code == 2 and "no system 'weights-fts'" in out
+
+
 def test_embed_then_eval_and_search_with_the_vector_path(tmp_path):
     pytest.importorskip("numpy")
     db = str(tmp_path / "index.db")

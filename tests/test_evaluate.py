@@ -4,7 +4,11 @@ import pytest
 
 from bodycraft.config import DIMENSIONS, load_config
 from bodycraft.evaluate import (
+    LITERAL_PATHS,
     RRF_K,
+    VECTOR_PATHS,
+    ablation_of,
+    ablation_systems,
     SplitError,
     best_share,
     check_split,
@@ -282,3 +286,49 @@ def test_pairs_name_two_systems_that_the_run_has():
     ):
         with pytest.raises(ValueError, match=message):
             check_pairs(parse_pairs([spec]), systems, shares)
+
+
+def test_ablation_names_parse_back_to_their_base():
+    config = load_config(REPO_CONFIG)
+    names = ablation_systems(config)
+    assert names[:4] == ("weights-file_name", "weights-file_path", "weights-section", "weights-fts")
+    assert names[4:] == ("weights-balanced", "weights-multi", "weights-precise", "weights-semantic")
+    assert len(ablation_systems(config, vector=True)) == 8 + 9
+    assert ablation_of("weights+vector-fts") == ("weights+vector", "fts")
+    assert ablation_of("weights-precise") == ("weights", "precise")
+    assert ablation_of("weights") is None and ablation_of("weights:searched") is None
+    assert not share_free("weights-fts")
+    clash = replace(config, profiles={**config.profiles, "fts": config.profiles["precise"]})
+    with pytest.raises(ValueError, match="ambiguous"):
+        ablation_systems(clash)
+
+
+def test_switching_a_path_off_drops_the_files_only_it_found():
+    from bodycraft.evaluate import _without
+
+    found = [match("a.md", file_name=1.0, fts=0.5), match("b.md", file_name=0.8), match("c.md", vector=0.9)]
+    kept = _without(found, "file_name", LITERAL_PATHS)
+    assert [m.rel_path for m in kept] == ["a.md"]
+    assert kept[0].rates["file_name"] == 0.0 and kept[0].rates["fts"] == 0.5
+    assert [m.rel_path for m in _without(found, "file_name", VECTOR_PATHS)] == ["a.md", "c.md"]
+
+
+def test_ablation_runs_at_the_configured_share_and_a_dominated_profile_changes_nothing(indexed):
+    config = replace(load_config(REPO_CONFIG), segmenter="bigram")
+    qs = [
+        question("q1", text="持久卷的访问模式", gains={"concepts/storage/持久卷.md": 2.0}),
+        question("q2", "identifier", text="maxSurge", gains={"concepts/workloads/deployment.md": 2.0}),
+    ]
+    runs = evaluate(indexed, qs, config, unit_shares=(0.0, 0.5), ablate=True)
+    ablated = [r for r in runs if ablation_of(r.system)]
+    assert [r.system for r in ablated] == sorted(ablation_systems(config))
+    assert {r.unit_share for r in ablated} == {0.5}
+    names = [r.system for r in runs]
+    assert names.index("weights") < names.index("weights-fts") and names[-1] == "weights-semantic"
+    whole = next(r for r in runs if r.system == "weights" and r.unit_share == 0.5)
+    # with the vector path off, precise gives every literal path at least the weight that semantic and multi give
+    for name in ("weights-semantic", "weights-multi"):
+        assert next(r for r in ablated if r.system == name).per_question == whole.per_question
+    assert next(r for r in ablated if r.system == "weights-section").first_hit["q1"] is not None
+    with pytest.raises(ValueError, match="configured unit_share"):
+        evaluate(indexed, qs, config, unit_shares=(0.0,), ablate=True)

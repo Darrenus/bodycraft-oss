@@ -9,7 +9,7 @@ import pytest
 np = pytest.importorskip("numpy")
 
 from bodycraft.config import load_config  # noqa: E402
-from bodycraft.evaluate import evaluate, fusion_subsets, parse_fusions  # noqa: E402
+from bodycraft.evaluate import ablation_of, evaluate, fusion_subsets, parse_fusions  # noqa: E402
 from bodycraft.ingest import ingest_corpus  # noqa: E402
 from bodycraft.labels import LabelledQuestion  # noqa: E402
 from bodycraft.retrieve import retrieve  # noqa: E402
@@ -185,3 +185,17 @@ def test_a_model_other_than_the_default_must_be_pinned():
     with pytest.raises(ValueError, match="pin a revision"):
         make_embedder("some/other-model")
     assert make_embedder("hash").name == "hash-256" and make_embedder("hash-32").dim == 32
+
+
+def test_switching_the_vector_path_off_weights_plus_vector_gives_back_the_weights(indexed):
+    embed_chunks(indexed, HashEmbedder())
+    vectors = VectorSearch.load(indexed)
+    config = replace(load_config(REPO_CONFIG), segmenter="bigram")
+    qs = [
+        LabelledQuestion("q1", "term", "持久卷的访问模式", True, {"concepts/storage/持久卷.md": 2.0}),
+        LabelledQuestion("q2", "howto", "怎么限制容器的内存", True, {"tasks/configure-memory-limits.md": 2.0}),
+    ]
+    runs = {r.system: r for r in evaluate(indexed, qs, config, unit_shares=(0.5,), vectors=vectors, ablate=True)}
+    assert sum(1 for name in runs if ablation_of(name)) == 8 + 9
+    assert runs["weights+vector-vector"].per_question == runs["weights"].per_question
+    assert runs["weights+vector-vector"].first_hit == runs["weights"].first_hit

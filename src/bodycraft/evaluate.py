@@ -41,6 +41,14 @@ score those settings.
 instance one written by the weight search, ``tune.py``) at that file's own
 ``unit_share``, segmenter and vector switch, next to the configured weights.
 
+**Ablation**, on request: each component of the configured weights switched off in turn,
+everything else kept, at the configured ``unit_share`` and segmenter. A path is switched
+off by taking out its rates, so a file that only it found leaves the candidates and the
+other weights stay as they are (``weights-fts``); a profile, by dropping it from the
+max-merge (``weights-precise``). With vectors, the same is done to ``weights+vector``
+(``weights+vector-vector`` is then ``weights`` by another route). Each is reported against
+the system it was taken from, not against the configured weights.
+
 **Pairs.** The main table compares every system with the configured weights. Any other
 comparison can be named in advance, ``first,second`` with ``system@unit_share`` on each
 side where the system depends on it (e.g. ``vector:plain,vector`` or
@@ -67,7 +75,7 @@ import math
 import random
 import sqlite3
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
@@ -88,6 +96,7 @@ SYSTEMS = LITERAL_PATHS + ("vector", "rrf", "weights", "weights+vector")
 FUSION_PREFIX = "rrf:"
 VARIANT_PREFIX = "vector:"
 WEIGHTS_PREFIX = "weights:"
+ABLATION_BASES = ("weights+vector", "weights")  # longest first, so a name parses to its own base
 
 
 def fusion_subsets(paths: Sequence[str]) -> Tuple[Tuple[str, ...], ...]:
@@ -332,14 +341,16 @@ def evaluate(
     vectors=None,
     vector_queries: Optional[Sequence[str]] = None,
     other_weights: Sequence[Tuple[str, WeightConfig]] = (),
+    ablate: bool = False,
 ) -> List[SystemRun]:
     """Every system on every question, ordered by system, ``unit_share`` and segmenter.
 
     ``segmenters`` defaults to the configured one. ``fusions`` adds rank fusion over each
     given subset of paths. ``vectors`` (a ``vector.VectorSearch``) adds the vector systems;
     ``vector_queries`` lists the question forms to run, the first being the one the other
-    vector systems use (default: the configured form). Searches are not logged: an
-    evaluation is not usage.
+    vector systems use (default: the configured form). ``ablate`` adds each component of
+    the configured weights switched off in turn (``ablation_systems``). Searches are not
+    logged: an evaluation is not usage.
     """
     segmenters = list(segmenters or [config.segmenter])
     fusions = [tuple(subset) for subset in fusions]
@@ -354,6 +365,12 @@ def evaluate(
             raise ValueError(f"weights:{name} uses segmenter {other.segmenter}, which this run does not try")
         if other.vector and (not forms or other.vector_query != forms[0]):
             raise ValueError(f"weights:{name} turns the vector path on; run with --vector and question form {other.vector_query}")
+    configured = config.params["unit_share"]
+    if ablate:
+        ablation_systems(config)  # refuses ambiguous names before anything runs
+        if configured not in unit_shares or config.segmenter not in segmenters:
+            raise ValueError("ablation runs at the configured unit_share and segmenter; include them")
+    dropped = {name: replace(config, profiles={k: v for k, v in config.profiles.items() if k != name}) for name in config.profiles}
     runs: Dict[Tuple[str, Optional[float], str], SystemRun] = {}
 
     def record(system: str, share: Optional[float], seg: str, q: LabelledQuestion, ranking: Ranking) -> None:
@@ -393,6 +410,16 @@ def evaluate(
                     if other.segmenter == seg and other.params["unit_share"] == share:
                         seen = matches if other.vector else literal
                         record(WEIGHTS_PREFIX + name, None, seg, q, [(f.rel_path, f.score) for f in score_files(seen, other)])
+                if ablate and share == configured and seg == config.segmenter:
+                    bases = [("weights", literal, LITERAL_PATHS)] + ([("weights+vector", matches, VECTOR_PATHS)] if forms else [])
+                    for base, seen, in_play in bases:
+                        for dim in in_play:
+                            scored = score_files(_without(seen, dim, in_play), config)
+                            record(f"{base}-{dim}", share, seg, q, [(f.rel_path, f.score) for f in scored])
+                        if len(config.profiles) > 1:
+                            for name in sorted(config.profiles):
+                                scored = score_files(seen, dropped[name])
+                                record(f"{base}-{name}", share, seg, q, [(f.rel_path, f.score) for f in scored])
 
     order = {system: n for n, system in enumerate(SYSTEMS)}
 
@@ -403,11 +430,45 @@ def evaluate(
             place = order["vector"] + 0.5
         elif r.system.startswith(WEIGHTS_PREFIX):
             place = order["weights+vector"] + 0.5
+        elif ablation_of(r.system):
+            place = order[ablation_of(r.system)[0]] + 0.25
         else:
             place = order[r.system]
         return (place, r.system, -1.0 if r.unit_share is None else r.unit_share, segmenters.index(r.segmenter))
 
     return sorted(runs.values(), key=rank)
+
+
+def ablation_systems(config: WeightConfig, vector: bool = False) -> Tuple[str, ...]:
+    """The names ``ablate`` adds: each path, then each profile, left out of each base system."""
+    clash = sorted(set(config.profiles) & set(VECTOR_PATHS))
+    if clash:
+        raise ValueError(f"a profile named like a path ({', '.join(clash)}) would make ablation names ambiguous")
+    bases = (("weights", LITERAL_PATHS),) + ((("weights+vector", VECTOR_PATHS),) if vector else ())
+    names: List[str] = []
+    for base, paths in bases:
+        names += [f"{base}-{dim}" for dim in paths]
+        if len(config.profiles) > 1:
+            names += [f"{base}-{name}" for name in sorted(config.profiles)]
+    return tuple(names)
+
+
+def ablation_of(system: str) -> Optional[Tuple[str, str]]:
+    """``"weights+vector-fts"`` -> ``("weights+vector", "fts")``; None for a system that is not an ablation."""
+    for base in ABLATION_BASES:
+        if system.startswith(base + "-"):
+            return base, system[len(base) + 1:]
+    return None
+
+
+def _without(matches: Iterable[FileMatch], dim: str, paths: Sequence[str]) -> List[FileMatch]:
+    """The candidates with one path switched off: its rate taken out, and the files that only it found gone."""
+    rest = [p for p in paths if p != dim]
+    return [
+        FileMatch(m.file_id, m.rel_path, {**m.rates, dim: 0.0}, {d: t for d, t in m.matched.items() if d != dim})
+        for m in matches
+        if any(m.rates.get(p, 0.0) > 0.0 for p in rest)
+    ]
 
 
 def _literal_only(matches: Iterable[FileMatch]) -> List[FileMatch]:
@@ -605,7 +666,8 @@ def render_report(
     configured = config.params["unit_share"]
     every_run = {(r.system, r.unit_share): r for r in runs if r.segmenter == config.segmenter}
     fused = [r for r in runs if r.system.startswith(FUSION_PREFIX) and r.segmenter == config.segmenter]
-    runs = [r for r in runs if not r.system.startswith(FUSION_PREFIX)]
+    ablated = [r for r in runs if ablation_of(r.system) and r.segmenter == config.segmenter]
+    runs = [r for r in runs if not r.system.startswith(FUSION_PREFIX) and not ablation_of(r.system)]
     segmenters = list(dict.fromkeys(r.segmenter for r in runs))
     compared = len(segmenters) > 1
 
@@ -715,6 +777,37 @@ def render_report(
                 f"| {b_run.mean(qids)['ndcg@10']:.3f} | {w}/{t}/{l} | {_p(sign_test_p(w, l))} |"
             )
 
+    if ablated:
+        names = ablation_systems(config, vector=any(r.system.startswith("weights+vector-") for r in ablated))
+        ablated.sort(key=lambda r: names.index(r.system))
+        lines += [
+            "",
+            f"## Ablation (unit_share {configured:g})",
+            "",
+            "Each row switches one component off and keeps everything else. A path is switched off by taking out "
+            "its rates, so a file that only it found leaves the candidates; the other weights are not rescaled. A "
+            "profile is dropped from the max-merge. W/T/L counts the questions on which the system without the "
+            "component scored a higher, equal or lower NDCG@10 than the system it was taken from: its losses are the "
+            "questions the component helped, listed under \"worse without\".",
+            "",
+            "| system | switched off | kind | NDCG@10 with | NDCG@10 without | change | W/T/L | p | worse without | better without |",
+            "|---|---|---|---|---|---|---|---|---|---|",
+        ]
+        for run in ablated:
+            base, part = ablation_of(run.system)
+            whole = every_run[(base, run.unit_share)]
+            better, worse = [], []
+            for qid in qids:
+                a, b = run.per_question[qid]["ndcg@10"], whole.per_question[qid]["ndcg@10"]
+                if not math.isclose(a, b, abs_tol=1e-9):
+                    (better if a > b else worse).append(qid)
+            with_, without = whole.mean(qids)["ndcg@10"], run.mean(qids)["ndcg@10"]
+            lines.append(
+                f"| {base} | {part} | {'profile' if part in config.profiles else 'path'} | {with_:.3f} | {without:.3f} "
+                f"| {without - with_:+.3f} | {len(better)}/{len(qids) - len(better) - len(worse)}/{len(worse)} "
+                f"| {_p(sign_test_p(len(better), len(worse)))} | {', '.join(worse) or '–'} | {', '.join(better) or '–'} |"
+            )
+
     at_configured = [r for r in runs if r.unit_share in (None, configured)]
     if compared:
         others = [seg for seg in segmenters if seg != config.segmenter]
@@ -747,7 +840,7 @@ def render_report(
         "| system | " + " | ".join(f"{t} ({counts[t]})" for t in types) + " |",
         "|---|" + "---|" * len(types),
     ]
-    for run in at_configured:
+    for run in at_configured + ablated:
         lines.append(f"| {name(run)} | " + " | ".join(_cell(run, qids, qtypes, t) for t in types) + " |")
 
     if half == "tuning":

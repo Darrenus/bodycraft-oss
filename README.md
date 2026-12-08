@@ -14,8 +14,10 @@ of intuition.
 > ahead of the hand-set weights without enough evidence to switch it on. The weight search
 > is built and run: on 50 tuning questions its gain does not survive cross-validation, so
 > the hand-set weights stay; on the held-out half the searched weights beat the configured
-> ones only together with the vector path, and do not clearly beat rank fusion. Ablation
-> and the entity-graph path are next. Every claim below is labelled either
+> ones only together with the vector path, and do not clearly beat rank fusion. Ablation is
+> built and run on the tuning half: section titles and full text carry the ranking, and
+> with the vector path off the four-profile merge is in practice one profile. Its held-out
+> run is next, then the entity-graph path. Every claim below is labelled either
 > **[design]** — intended behaviour, not yet built — or **[built]** — implemented and
 > covered by tests. Relevance numbers come from a question set over a public corpus, 39
 > questions in the first round and 99 in the second: settings are chosen on one half, and
@@ -136,8 +138,11 @@ The plan, following the approach credited above:
    search finds does not survive cross-validation; on the held-out half, the searched
    weights do not clearly beat rank fusion (see [Evaluation](#evaluation)).
 
-5. **Ablate.** **[design]** Switch each path off and measure the loss. A path that costs
-   complexity and returns nothing should be deleted, not defended.
+5. **Ablate.** **[built]** Switch each path off and measure the loss. A path that costs
+   complexity and returns nothing should be deleted, not defended; one corpus is not
+   enough to show that it returns nothing. On the tuning half, section titles and full
+   text earn their place, and with the vector path off the four-profile merge is in
+   practice one profile (see [Evaluation](#evaluation)).
 
 ## Evaluation
 
@@ -549,6 +554,112 @@ the first with searched weights.
   score surface is flat, and 50 questions do not pin the weights down. Which seed happens
   to score best here is not used for anything.
 
+**Ablation: rules fixed before its first run.** [built] `bodycraft eval --ablate` switches
+one component of the configured weights off at a time and keeps everything else, at the
+configured `unit_share` (0.5) and segmenter (jieba). A path is switched off by taking out
+its rates, so a file that only it found leaves the candidates; the other weights are not
+rescaled, so the missing path is the only change. File name and file path are scored as
+two dimensions, so each is switched off on its own. A profile is switched off by dropping
+it from the max-merge. Each variant is compared question by question with the system it
+was taken from.
+
+The system tested is the one that ships: the hand-set weights with the vector path off,
+four literal paths and four profiles. The same is done, as a description, to those
+weights with the vector path on (`weights+vector`: five paths, four profiles); its vector
+row is the comparison of `weights+vector` with `weights` already reported, reached by
+another route.
+
+1. **Earning its place.** On the tuning half, a component earns its place if switching it
+   off loses: more questions worse than better, p < 0.05. A component that is level is
+   "not shown to earn its place on this set", which is not the same as shown to be useless.
+2. **The shipped weights change only if switching a component off clearly helps**: more
+   questions better than worse, p < 0.05, and a higher mean NDCG@10 on the tuning half,
+   the bar every change has had to clear. The variant that was measured is then what
+   ships: the path's weight set to 0 in every profile, or the profile removed. No code is
+   deleted on this corpus alone: its file names and paths are English and its questions
+   Chinese, so those two paths rarely fire here (alone, 0.202 and 0.072 on the tuning
+   half), which says more about the corpus than about the paths.
+3. **Known before running.** With the vector path off, `precise` gives every literal path
+   at least the weight that `semantic` and `multi` give it, so neither can raise a file's
+   score above what `precise` gives it: switching either off must change nothing, and the
+   run checks that it does not. `balanced` can raise a file's score only where its path
+   rate exceeds its other three literal rates together. The shipped four-profile merge is
+   therefore close to `precise` alone by construction; the profile rows measure how close.
+4. **One held-out run, four comparisons fixed now** (p below 0.0125 to count): each of the
+   four literal paths switched off the shipped weights, against the shipped weights. Every
+   other row is a description. These 49 questions have been reported on four times, and
+   each path's rank of the first relevant page on every one of them is published, so this
+   is a weaker test than a first look.
+
+The tuning run:
+
+```
+bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --db data/k8s-zh.db --unit-share 0.5 --vector --ablate --detail
+```
+
+Tuning result (full report: [`tuning-ablation.md`](eval/k8s-zh/results/tuning-ablation.md);
+its eight rows without ablation match `tuning-vector.md` exactly). "Helped" counts the
+questions that score lower without the component, "hurt" those that score higher.
+
+| shipped weights, 0.622 on the 50 tuning questions; switched off | NDCG@10 without | change | helped / no change / hurt | p | rule 1 |
+|---|---|---|---|---|---|
+| section titles (path) | 0.500 | −0.121 | 33/11/6 | < 0.001 | earns its place |
+| full text (path) | 0.563 | −0.059 | 27/12/11 | 0.01 | earns its place |
+| file name (path) | 0.583 | −0.038 | 15/25/10 | 0.42 | not shown |
+| file path (path) | 0.621 | −0.001 | 5/41/4 | 1.00 | not shown |
+| `precise` (profile) | 0.612 | −0.010 | 7/39/4 | 0.55 | not shown |
+| `balanced` (profile) | 0.622 | 0.000 | 0/50/0 | 1.00 | changes nothing |
+| `multi` (profile) | 0.622 | 0.000 | 0/50/0 | 1.00 | changes nothing, as rule 3 requires |
+| `semantic` (profile) | 0.622 | 0.000 | 0/50/0 | 1.00 | changes nothing, as rule 3 requires |
+
+- **Rule 2: nothing changes.** Switching no component off helps, so the shipped weights are
+  unchanged.
+- **Two paths carry the ranking.** Without section titles, 33 questions get worse and 6
+  better (0.622 to 0.500); without full text, 27 and 11 (to 0.563). Both earn their place
+  under rule 1, and they are the two paths the rank-fusion baseline chose on its own.
+- **The file name helps some questions and costs others.** Switching it off lowers the mean
+  by 0.038, but 10 questions improve against 15 that get worse (p = 0.42). The ones it
+  helps are spread over every kind, troubleshooting most (6 of 15; troubleshooting
+  questions fall from 0.556 to 0.464 without it).
+- **The file path does nothing here.** 41 of 50 questions are unchanged, and the rest split
+  5 to 4. A Chinese question rarely matches an English path; as rule 2 says, that is a
+  fact about this corpus, and the path stays.
+- **With the vector path off, the four-profile merge is in practice one profile.**
+  `semantic` and `multi` change nothing, as they must; `balanced` changes nothing on these
+  50 questions either. Switching `precise` itself off leaves the best of `multi` and
+  `balanced`, a similar weighting, and costs 0.010 (7 worse, 4 better). The merge earns
+  nothing in the configuration that ships.
+
+The same weights with the vector path on, as a description (0.632 with every component):
+
+| `weights+vector`, switched off | NDCG@10 without | change | helped / no change / hurt | p |
+|---|---|---|---|---|
+| section titles | 0.605 | −0.027 | 19/24/7 | 0.03 |
+| full text | 0.612 | −0.021 | 18/25/7 | 0.04 |
+| file name | 0.617 | −0.015 | 7/40/3 | 0.34 |
+| file path | 0.632 | −0.001 | 1/47/2 | 1.00 |
+| vector | 0.622 | −0.011 | 21/10/19 | 0.87 |
+| `precise` | 0.626 | −0.006 | 1/48/1 | 1.00 |
+| `balanced`, `multi` | 0.632 | 0.000 | 0/50/0 | 1.00 |
+| `semantic` | 0.671 | +0.039 | 13/18/19 | 0.38 |
+
+- **Switching the vector path off gives back `weights`** (0.622, the same 21 questions
+  against 19 as the vector path's rule 2), a check that the two routes agree.
+- **Dropping the `semantic` profile raises `weights+vector`** from 0.632 to 0.671: 19
+  questions improve, 13 get worse (p = 0.38), and four of the five kinds gain, paraphrases
+  included (0.347 to 0.422; term questions are level, 0.804 to 0.802). The hand-set
+  `semantic` profile gives the vector path 2.5 of its 6, so a file the vector path alone
+  likes can win through it; the weight search never gave the vector path more than 1.02.
+  This is a description on the tuning half: nothing is chosen from it, and the vector path
+  stays off.
+
+The held-out run (rule 4's four comparisons are the first four rows of its ablation
+section):
+
+```
+bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --half heldout --db data/k8s-zh.db --unit-share 0.5 --vector --ablate --detail
+```
+
 **First round, held-out half (19 questions).** The second round settles two of its open
 points: the weights do beat rank fusion, and combining beats section titles alone. Run
 once, after the choices below were committed, with the bigram query analysis that was configured then (fingerprint
@@ -784,7 +895,7 @@ src/bodycraft/
   cli.py        commands: index, embed, search, labels, split, eval, tune      [built]
   metrics.py    NDCG, MRR, Hit@K, Precision@K                                  [built]
   labels.py     the label file: parse strictly, fingerprint the confirmed part [built]
-  evaluate.py   the split, single paths, rank fusion, weights, head-to-head    [built]
+  evaluate.py   the split, single paths, rank fusion, pairs, ablation          [built]
   tune.py       random stage, then genetic algorithm; cross-validated          [built]
   ablate.py     path-off ablations                                             [design]
 eval/k8s-zh/    questions.md (labels), split.json, split-2.json, results/       [built]
@@ -819,7 +930,8 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [ ] Entity-graph path
 - [x] Weight search: a random stage, then a genetic algorithm, five seeds, cross-validated on the tuning half (its gain does not survive cross-validation; the hand-set weights stay)
 - [x] Report the searched weights on the held-out half (with the vector path they beat the configured weights, most of it from turning the path on; neither search clearly beats rank fusion)
-- [ ] Ablation report
+- [x] Ablation on the tuning half (section titles and full text earn their place; file name, file path and three of the four profiles are not shown to; nothing changes)
+- [ ] Report the ablation on the held-out half (four comparisons fixed in advance)
 
 ## License
 
