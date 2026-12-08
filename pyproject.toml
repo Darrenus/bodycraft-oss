@@ -18,6 +18,7 @@ bodycraft = "bodycraft.cli:main"
 # The pipeline runs without these; the vector path is opt-in. numpy alone runs it with the
 # lexical `hash` stand-in (tests, offline); sentence-transformers adds the real model.
 vector = ["numpy>=1.21", "sentence-transformers>=3.0"]
+tune = ["numpy>=1.21"]  # the weight search (`bodycraft tune`)
 dev = ["pytest>=8.0"]
 
 [tool.setuptools.packages.find]

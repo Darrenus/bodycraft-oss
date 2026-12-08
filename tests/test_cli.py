@@ -212,3 +212,43 @@ def test_embed_then_eval_and_search_with_the_vector_path(tmp_path):
     run("index", str(CORPUS), "--db", empty)
     code, out = run("search", "持久卷", "--db", empty, "--config", str(config), "--no-log")
     assert code == 2 and "no vectors" in out
+
+
+def test_tune_writes_weights_files_once_and_eval_scores_them(tmp_path):
+    pytest.importorskip("numpy")
+    db = str(tmp_path / "index.db")
+    run("index", str(CORPUS), "--db", db)
+    labels, split = tmp_path / "labels.md", tmp_path / "split.json"
+    labels.write_text(LABELS, encoding="utf-8")
+    run("split", str(labels), "--out", str(split), "--seed", "5")
+    prefix = str(tmp_path / "search" / "literal")
+    tune = ("tune", str(labels), "--split", str(split), "--db", db, "--paths", "literal", "--seeds", "1,2",
+            "--random", "8", "--population", "4", "--generations", "2", "--folds", "2", "--bar", "section,fts@1",
+            "--out", prefix)
+    code, out = run(*tune)
+    assert code == 0, out
+    assert "# Weight search: literal paths, tuning half" in out and "## Cross-validated estimate" in out
+    assert "| configured weights |" in out and "| rrf:section+fts@1 |" in out and "Chosen: seed" in out
+    best = json.loads((tmp_path / "search" / "literal-best.json").read_text(encoding="utf-8"))
+    assert best["vector"] is False and "bodycraft tune" in best["_note"]
+    assert (tmp_path / "search" / "literal-seed1.json").exists() and (tmp_path / "search" / "literal-seed2.json").exists()
+    code, out = run(*tune)
+    assert code == 2 and "refusing to overwrite" in out
+
+    share = best["params"]["unit_share"]
+    code, out = run("eval", str(labels), "--split", str(split), "--db", db, "--unit-share", "0.5",
+                    "--weights", f"searched={prefix}-best.json", "--pair", "weights:searched,weights@0.5")
+    assert code == 0, out
+    assert "| weights:searched | – |" in out and "- other weights: `searched`" in out
+    assert f"unit_share {share:g}" in out and "| weights:searched | weights u=0.5 |" in out
+    code, out = run("eval", str(labels), "--split", str(split), "--db", db, "--weights", "Bad_Name=x.json")
+    assert code == 2 and "NAME=PATH" in out
+    code, out = run("eval", str(labels), "--split", str(split), "--db", db, "--weights", f"a={prefix}-best.json",
+                    "--weights", f"a={prefix}-seed1.json")
+    assert code == 2 and "each name once" in out
+    vector_file = tmp_path / "vector.json"
+    vector_file.write_text(json.dumps({**best, "vector": True}), encoding="utf-8")
+    code, out = run("eval", str(labels), "--split", str(split), "--db", db, "--weights", f"v={vector_file}")
+    assert code == 2 and "run with --vector" in out
+    code, out = run(*tune[:-1], str(tmp_path / "other"), "--folds", "9")
+    assert code == 2 and "folds" in out

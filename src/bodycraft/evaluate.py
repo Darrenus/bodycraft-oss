@@ -37,6 +37,10 @@ score those settings.
   ``weights`` stay the four literal paths, so reports made before the vector path existed
   can still be reproduced.
 
+**Other weights files.** ``weights:<name>`` scores with another weights file (for
+instance one written by the weight search, ``tune.py``) at that file's own
+``unit_share``, segmenter and vector switch, next to the configured weights.
+
 **Pairs.** The main table compares every system with the configured weights. Any other
 comparison can be named in advance, ``first,second`` with ``system@unit_share`` on each
 side where the system depends on it (e.g. ``vector:plain,vector`` or
@@ -83,6 +87,7 @@ VECTOR_PATHS = LITERAL_PATHS + ("vector",)
 SYSTEMS = LITERAL_PATHS + ("vector", "rrf", "weights", "weights+vector")
 FUSION_PREFIX = "rrf:"
 VARIANT_PREFIX = "vector:"
+WEIGHTS_PREFIX = "weights:"
 
 
 def fusion_subsets(paths: Sequence[str]) -> Tuple[Tuple[str, ...], ...]:
@@ -326,6 +331,7 @@ def evaluate(
     fusions: Sequence[Sequence[str]] = (),
     vectors=None,
     vector_queries: Optional[Sequence[str]] = None,
+    other_weights: Sequence[Tuple[str, WeightConfig]] = (),
 ) -> List[SystemRun]:
     """Every system on every question, ordered by system, ``unit_share`` and segmenter.
 
@@ -341,6 +347,13 @@ def evaluate(
         raise ValueError("fusing the vector path needs vectors")
     forms = list(dict.fromkeys(vector_queries or [config.vector_query])) if vectors is not None else []
     vector_rates = {(q.qid, form): vectors.rates(q.question, form) for q in questions for form in forms}
+    for name, other in other_weights:
+        if other.params["unit_share"] not in unit_shares:
+            raise ValueError(f"weights:{name} uses unit_share {other.params['unit_share']:g}, which this run does not try")
+        if other.segmenter not in segmenters:
+            raise ValueError(f"weights:{name} uses segmenter {other.segmenter}, which this run does not try")
+        if other.vector and (not forms or other.vector_query != forms[0]):
+            raise ValueError(f"weights:{name} turns the vector path on; run with --vector and question form {other.vector_query}")
     runs: Dict[Tuple[str, Optional[float], str], SystemRun] = {}
 
     def record(system: str, share: Optional[float], seg: str, q: LabelledQuestion, ranking: Ranking) -> None:
@@ -376,6 +389,10 @@ def evaluate(
                 record("weights", share, seg, q, [(f.rel_path, f.score) for f in score_files(literal, config)])
                 if forms:
                     record("weights+vector", share, seg, q, [(f.rel_path, f.score) for f in score_files(matches, config)])
+                for name, other in other_weights:
+                    if other.segmenter == seg and other.params["unit_share"] == share:
+                        seen = matches if other.vector else literal
+                        record(WEIGHTS_PREFIX + name, None, seg, q, [(f.rel_path, f.score) for f in score_files(seen, other)])
 
     order = {system: n for n, system in enumerate(SYSTEMS)}
 
@@ -384,6 +401,8 @@ def evaluate(
             place = order["rrf"] + 0.5
         elif r.system.startswith(VARIANT_PREFIX):
             place = order["vector"] + 0.5
+        elif r.system.startswith(WEIGHTS_PREFIX):
+            place = order["weights+vector"] + 0.5
         else:
             place = order[r.system]
         return (place, r.system, -1.0 if r.unit_share is None else r.unit_share, segmenters.index(r.segmenter))
@@ -481,7 +500,7 @@ def share_free(system: str) -> bool:
     """Whether ``system`` is run once rather than at every ``unit_share``."""
     if system.startswith(FUSION_PREFIX):
         return all(dim in SHARE_FREE for dim in system[len(FUSION_PREFIX):].split("+"))
-    return system in SHARE_FREE or system.startswith(VARIANT_PREFIX)
+    return system in SHARE_FREE or system.startswith((VARIANT_PREFIX, WEIGHTS_PREFIX))
 
 
 def parse_pairs(specs: Sequence[str]) -> List[Pair]:
@@ -608,6 +627,7 @@ def render_report(
         f"- weights: `{sources['config']}`, digest `{config.digest}`; configured unit_share {configured:g}, "
         f"segmenter {config.segmenter}" + (f"; compared: {', '.join(segmenters)}" if compared else ""),
         *([f"- vectors: {sources['vectors']}"] if sources.get("vectors") else []),
+        *([f"- other weights: {sources['others']}"] if sources.get("others") else []),
         "",
     ]
     if half == "heldout":

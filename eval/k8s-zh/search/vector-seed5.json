@@ -1,0 +1,50 @@
+{
+  "profiles": {
+    "balanced": {
+      "scores": {
+        "file_name": 2.669,
+        "file_path": 1.081,
+        "section": 1.144,
+        "fts": 0.876,
+        "vector": 0.23,
+        "graph": 0.0
+      }
+    },
+    "multi": {
+      "scores": {
+        "file_name": 1.649,
+        "file_path": 1.081,
+        "section": 1.612,
+        "fts": 1.148,
+        "vector": 0.51,
+        "graph": 0.0
+      }
+    },
+    "precise": {
+      "scores": {
+        "file_name": 2.587,
+        "file_path": 0.48,
+        "section": 1.552,
+        "fts": 0.697,
+        "vector": 0.684,
+        "graph": 0.0
+      }
+    },
+    "semantic": {
+      "scores": {
+        "file_name": 1.605,
+        "file_path": 0.982,
+        "section": 1.976,
+        "fts": 0.944,
+        "vector": 0.493,
+        "graph": 0.0
+      }
+    }
+  },
+  "params": {
+    "unit_share": 0.5
+  },
+  "segmenter": "jieba",
+  "_note": "Written by `bodycraft tune` from config/strategy_weights.json: the best setting of seed 5 on the tuning half of eval/k8s-zh/split-2.json (labels digest 32160490d331d99a), vector paths, mean NDCG@10 0.719 there. Not a hand-set value.",
+  "vector": true
+}

@@ -11,8 +11,10 @@ of intuition.
 > **Status.** Every retrieval path but the entity graph, the four scoring strategies, the
 > merge and an evaluation harness run end to end on a real corpus, from the command line.
 > The vector path is evaluated and off by default: it clearly improves rank fusion, and is
-> ahead of the hand-set weights without enough evidence to switch it on. The entity-graph
-> path and the weight search are next. Every claim below is labelled either
+> ahead of the hand-set weights without enough evidence to switch it on. The weight search
+> is built and run on the tuning half: on 50 questions its gain does not survive
+> cross-validation, so the hand-set weights stay; its held-out run is next, then ablation
+> and the entity-graph path. Every claim below is labelled either
 > **[design]** — intended behaviour, not yet built — or **[built]** — implemented and
 > covered by tests. Relevance numbers come from a question set over a public corpus, 39
 > questions in the first round and 99 in the second: settings are chosen on one half, and
@@ -126,10 +128,11 @@ The plan, following the approach credited above:
    climbs while the ranking gets worse. **NDCG** is the objective for exactly that reason,
    with MRR, Hit@K and Precision@K reported alongside as tripwires.
 
-4. **Search.** **[design]** A coarse search first (random or grid) to map the space, then a
+4. **Search.** **[built]** A coarse search first (random or grid) to map the space, then a
    genetic algorithm over the continuous space, run several times with different seeds — the
    spread across runs is what says whether a result is a finding or noise. Weights are tuned
-   on one set of queries and reported on another.
+   on one set of queries and reported on another. On the 50 tuning questions, the gain the
+   search finds does not survive cross-validation (see [Evaluation](#evaluation)).
 
 5. **Ablate.** **[design]** Switch each path off and measure the loss. A path that costs
    complexity and returns nothing should be deleted, not defended.
@@ -402,6 +405,101 @@ Held-out result, run once after the rules and the tuning result were committed (
   now has to beat this fusion (0.654 here); one over the literal paths alone keeps the
   fusion of section titles and full text (0.585) as its bar.
 
+**The weight search: rules fixed before its first run.** [built] `bodycraft tune`
+(`tune.py`) searches the weights on the tuning half; it has no option to see the held-out
+half. For a set of paths *in play* it searches the weight of each path in each of the four
+profiles, and `unit_share` (0, 0.25, 0.5, 0.75 or 1). A path not in play gets weight 0, so
+each profile still sums to 6 and all of it sits on paths that can score; the hand-set
+weights leave 0.5 to 1 of each profile on the entity-graph path, which is not built. There
+are two searches: the four literal paths (16 weights), and those plus the vector path (20
+weights, question with the instruction in front). The objective is mean NDCG@10 on the 50
+tuning questions, computed as `bodycraft eval` computes it: a setting is scored with the
+products added in the scorer's order, and for the configured weights the search's scores
+match the evaluation's question by question (0.622 on average).
+
+The method is the one planned above (step 4): a coarse stage to map the space, then a
+genetic algorithm. With 16 to 20 weights a grid is out of reach (five values each would be
+5^16 settings or more), so the coarse stage is random: per seed, 400 settings drawn
+uniformly, then 40 generations of 40 settings starting from the best 40 of those (the best
+2 kept unchanged each generation, tournaments of 3, children that take or blend their
+parents' profiles and are then jittered). Five seeds (1 to 5) run independently, about
+10,000 settings in all; the result is the best setting of the five runs (a tie goes to the
+lower seed), and the spread across seeds is reported. These rules were written before the
+first run:
+
+1. **An honest estimate first.** The best of about 10,000 settings flatters itself on the
+   questions it was picked on. So the whole search, all five seeds, is also run five times,
+   each time on four fifths of the tuning questions, and its winner is scored on the fifth
+   it did not see (folds dealt by kind, with questions that ask the same thing in other
+   words kept in one fold; fold seed 1). Every tuning question then has an out-of-fold
+   score from weights that never saw it.
+2. **Adopting searched weights.** Searched weights replace the hand-set ones only if their
+   out-of-fold scores beat the configured weights on the tuning half: more wins, p < 0.05,
+   and a higher mean, the bar every setting so far has had to clear. The literal search
+   decides the default weights file (`config/strategy_weights.json`), which has to run
+   without the model. The vector search, if it passes, ships as a second file
+   (`config/strategy_weights_vector.json`, used with `--config`), because turning the path
+   on in the default would make the model a requirement of `bodycraft search`.
+3. **The bars, reported.** The out-of-fold scores are also compared with the fusion each
+   search has to beat: section titles and full text at `unit_share` 1 for the literal
+   search, those and the vector path for the vector search.
+4. **One held-out run, four comparisons fixed now** (p below 0.0125 to count): the searched
+   vector weights against the fusion of section titles, full text and vector at
+   `unit_share` 1, and against the configured weights; the searched literal weights against
+   the fusion of section titles and full text at `unit_share` 1, and against the configured
+   weights. Each seed's best weights are run on the held-out half too, to show the spread
+   there; they are descriptions, not tests. The 49 held-out questions have been reported on
+   three times; no searched weights have been run on them.
+
+The two tuning runs (each writes its chosen weights and every seed's best to
+`eval/k8s-zh/search/`, refusing to overwrite):
+
+```
+bodycraft tune eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --db data/k8s-zh.db --paths literal --bar section,fts@1 --out eval/k8s-zh/search/literal
+bodycraft tune eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --db data/k8s-zh.db --paths vector --bar section,fts,vector@1 --out eval/k8s-zh/search/vector
+```
+
+Tuning result (full reports:
+[`tuning-search-literal.md`](eval/k8s-zh/results/tuning-search-literal.md),
+[`tuning-search-vector.md`](eval/k8s-zh/results/tuning-search-vector.md); the weights files
+are in [`eval/k8s-zh/search/`](eval/k8s-zh/search/)). "In sample" is the best setting
+scored on the questions it was picked on; "out of fold" is rule 1's estimate.
+
+| 50 tuning questions | configured weights | searched, in sample | searched, out of fold | out of fold vs configured (W/T/L) | p | its bar | out of fold vs bar (W/T/L) | p |
+|---|---|---|---|---|---|---|---|---|
+| literal paths | 0.622 | 0.668 | 0.629 | 17/18/15 | 0.86 | fusion of section titles and full text, 0.588 | 22/11/17 | 0.52 |
+| literal and vector paths | 0.622 | 0.724 | 0.656 | 22/13/15 | 0.32 | fusion of those and vector, 0.668 | 19/13/18 | 1.00 |
+
+- **Rule 2: the hand-set weights stay, in both cases.** Neither search's out-of-fold weights
+  clear the bar against them (17 wins to 15, p = 0.86; 22 to 15, p = 0.32), so the default
+  weights file is unchanged and no second file ships.
+- **Most of what the search finds is these 50 questions.** In sample, the searched weights
+  are 0.046 (literal) and 0.102 (with vector) ahead of the configured ones; out of fold,
+  0.007 and 0.034. Picking the best of about 9,500 distinct settings on 50 questions adds
+  0.04 to 0.07 by itself.
+- **The seeds agree on the score, not on the weights.** The five runs of each search end
+  within 0.004 (literal) and 0.006 (with vector) of each other, but their weights do not:
+  the file path's weight in the `balanced` profile, for one, runs from 0.06 to 2.07 across
+  the vector search's seeds and from 0.09 to 2.05 across the literal search's. Many different weightings score about
+  the same, so 50 questions do not pin the weights down, and no single searched weight
+  should be read as a finding. Two things do repeat across seeds: `unit_share` 0.75 in all
+  five literal runs, and a small weight on the vector path (at most 1.02 of 6 in any
+  profile of any run; the hand-set `semantic` profile gives it 2.5).
+- **Against the bars, level.** Out of fold, the vector search is level with the
+  parameter-free fusion of section titles, full text and vector (0.656 against 0.668, 19
+  wins to 18). On this set, rank fusion over the right paths does as well as twenty
+  searched weights, without any tuning.
+
+The held-out run goes ahead as rule 4 fixed it; it decides nothing, and reports how the
+searched weights do on questions no search has seen. The same command, run first on the
+tuning half to check it ([`tuning-search-check.md`](eval/k8s-zh/results/tuning-search-check.md)),
+gives back each searched file's in-sample score exactly, so `bodycraft eval` scores the
+written files as the search did:
+
+```
+bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --half heldout --db data/k8s-zh.db --unit-share 1 --vector --rrf-paths section,fts,vector --rrf-paths section,fts --weights searched-vector=eval/k8s-zh/search/vector-best.json --weights searched-literal=eval/k8s-zh/search/literal-best.json --weights vector-seed1=eval/k8s-zh/search/vector-seed1.json --weights vector-seed2=eval/k8s-zh/search/vector-seed2.json --weights vector-seed3=eval/k8s-zh/search/vector-seed3.json --weights vector-seed4=eval/k8s-zh/search/vector-seed4.json --weights vector-seed5=eval/k8s-zh/search/vector-seed5.json --weights literal-seed1=eval/k8s-zh/search/literal-seed1.json --weights literal-seed2=eval/k8s-zh/search/literal-seed2.json --weights literal-seed3=eval/k8s-zh/search/literal-seed3.json --weights literal-seed4=eval/k8s-zh/search/literal-seed4.json --weights literal-seed5=eval/k8s-zh/search/literal-seed5.json --pair weights:searched-vector,rrf:section+fts+vector@1 --pair weights:searched-vector,weights@0.5 --pair weights:searched-literal,rrf:section+fts@1 --pair weights:searched-literal,weights@0.5 --detail
+```
+
 **First round, held-out half (19 questions).** The second round settles two of its open
 points: the weights do beat rank fusion, and combining beats section titles alone. Run
 once, after the choices below were committed, with the bigram query analysis that was configured then (fingerprint
@@ -634,14 +732,15 @@ src/bodycraft/
   vector.py     embed chunks once, cosine of each file's best chunk            [built]
   score.py      four strategies and the cross-strategy merge                   [built]
   search.py     the pipeline, hot-reloaded weights, the search log             [built]
-  cli.py        commands: index, embed, search, labels, split, eval            [built]
+  cli.py        commands: index, embed, search, labels, split, eval, tune      [built]
   metrics.py    NDCG, MRR, Hit@K, Precision@K                                  [built]
   labels.py     the label file: parse strictly, fingerprint the confirmed part [built]
   evaluate.py   the split, single paths, rank fusion, weights, head-to-head    [built]
-  tune.py       grid search, then genetic algorithm                            [design]
+  tune.py       random stage, then genetic algorithm; cross-validated          [built]
   ablate.py     path-off ablations                                             [design]
 eval/k8s-zh/    questions.md (labels), split.json, split-2.json, results/       [built]
                 draw-batch2.md: how batch 2's pages were drawn
+                search/: the weights files the weight search wrote
 tests/          one test module per source module; fixtures/corpus is a six-file sample
 ```
 
@@ -669,7 +768,8 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] The vector path on the tuning half (instruction kept; path stays off in the shipped weights; fusion of section titles, full text and vector chosen)
 - [x] Report the vector path on the held-out half (it clearly lifts rank fusion; against the hand-set weights, ahead but unproven)
 - [ ] Entity-graph path
-- [ ] Grid search, then a genetic algorithm with multi-run variance reporting
+- [x] Weight search: a random stage, then a genetic algorithm, five seeds, cross-validated on the tuning half (its gain does not survive cross-validation; the hand-set weights stay)
+- [ ] Report the searched weights on the held-out half (four comparisons fixed in advance)
 - [ ] Ablation report
 
 ## License

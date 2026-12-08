@@ -9,6 +9,7 @@
     bodycraft split eval/k8s-zh/questions.md --extend eval/k8s-zh/split.json --out eval/k8s-zh/split-2.json --seed N
     bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split.json --db index.db
     bodycraft eval ... --vector              # add the vector systems
+    bodycraft tune eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --db index.db --paths literal --out DIR/literal
 
 In the prompt mode the weights file is re-read whenever it changes, so the effect of a
 weight edit shows up on the next query.
@@ -19,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -35,6 +37,7 @@ from .evaluate import (
     extend_split,
     SYSTEMS,
     VARIANT_PREFIX,
+    WEIGHTS_PREFIX,
     check_pairs,
     evaluate,
     fusion_name,
@@ -334,8 +337,11 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
             raise ValueError(f"unknown --vector-query {unknown}; use {VECTOR_QUERIES}")
         if args.vector_query and not args.vector:
             raise ValueError("--vector-query needs --vector")
+        others = _other_weights(args.weights)
+        shares = sorted(set(shares) | {other.params["unit_share"] for _, other, _ in others})
         pairs = parse_pairs(args.pair)
         systems = (SYSTEMS if args.vector else LITERAL_PATHS + ("rrf", "weights")) + tuple(map(fusion_name, fusions))
+        systems += tuple(WEIGHTS_PREFIX + name for name, _, _ in others)
         systems += tuple(VARIANT_PREFIX + form for form in list(dict.fromkeys(forms))[1:] if args.vector)
         check_pairs(pairs, systems, shares)
     except ValueError as error:
@@ -375,8 +381,11 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
                     f"`{vectors.embedder.name}`, {len(vectors.index.matrix)} chunks, top {VECTOR_TOP_K} files per question; "
                     f"question form {forms[0]}" + (f" (also run: {', '.join(forms[1:])})" if forms[1:] else "")
                 )
-            runs = evaluate(conn, half, config, shares, segmenters, fusions, vectors, forms if args.vector else None)
-        except (ImportError, RuntimeError) as error:  # an optional dependency, or the vectors, are missing
+            runs = evaluate(
+                conn, half, config, shares, segmenters, fusions, vectors, forms if args.vector else None,
+                [(name, other) for name, other, _ in others],
+            )
+        except (ImportError, RuntimeError, ValueError) as error:  # a missing dependency or vectors; a weights file that does not fit
             out.write(f"{error}\n")
             return 2
     sources = {
@@ -388,9 +397,130 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
         "outside": str(len(outside)) if outside else "",
         "subset": subset,
         "vectors": vector_note,
+        "others": "; ".join(
+            f"`{name}` = `{_shown_path(path)}` (digest `{other.digest}`, unit_share {other.params['unit_share']:g}, "
+            f"vector {'on' if other.vector else 'off'})"
+            for name, other, path in others
+        ),
     }
     out.write(
         render_report(runs, half, half=args.half, split=split, config=config, sources=sources, detail=args.detail, pairs=pairs)
+    )
+    return 0
+
+
+WEIGHTS_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+
+
+def _other_weights(specs: Sequence[str]):
+    """``["searched=path.json"]`` -> [(name, config, path)]."""
+    others = []
+    for spec in specs:
+        name, eq, path = spec.partition("=")
+        if not eq or not WEIGHTS_NAME.match(name):
+            raise ValueError(f"--weights {spec!r}: give NAME=PATH, the name in lower-case letters, digits and hyphens")
+        if not Path(path).exists():
+            raise ValueError(f"--weights {spec!r}: no weights file at {path}")
+        others.append((name, load_config(path), path))
+    if len({name for name, _, _ in others}) != len(others):
+        raise ValueError("--weights: each name once")
+    return others
+
+
+def _cmd_tune(args: argparse.Namespace, out: TextIO) -> int:
+    for path, what in ((args.db, "index"), (args.config, "weights file"), (args.split, "split file")):
+        if not Path(path).exists():
+            out.write(f"no {what} at {path}\n")
+            return 2
+    questions = _load_or_report(args.file, out)
+    if questions is None:
+        return 1
+    split = load_split(args.split)
+    try:
+        check_split(split, questions)
+    except SplitError as error:
+        out.write(f"{error}\n")
+        return 1
+    try:
+        from . import tune
+    except ImportError as error:  # numpy
+        out.write(f'the weight search needs numpy: pip install -e ".[tune]" ({error})\n')
+        return 2
+    base_raw = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    config = load_config(args.config)
+    try:
+        seeds = tune.parse_seeds(args.seeds)
+        bars = [tune.parse_bar(spec, args.paths) for spec in args.bar]
+        settings = tune.SearchSettings(args.random, args.population, args.generations, tuple(sorted(config.profiles)))
+        if min(args.random, args.population, args.generations) < 1 or args.population > args.random:
+            raise ValueError("--random, --population and --generations must be positive, with --population at most --random")
+        if config.params["unit_share"] not in UNIT_SHARE_GRID:
+            raise ValueError(f"the base weights' unit_share {config.params['unit_share']:g} is not on the grid {UNIT_SHARE_GRID}")
+    except ValueError as error:
+        out.write(f"{error}\n")
+        return 2
+    chosen_ids = set(split.halves["tuning"])  # the search never sees the held-out half
+    half = [q for q in questions if q.qid in chosen_ids]
+    try:
+        folds = tune.make_folds(half, args.folds, args.fold_seed, split.together)
+    except ValueError as error:
+        out.write(f"{error}\n")
+        return 2
+    out_prefix = Path(args.out)
+    targets = [Path(f"{out_prefix}-best.json")] + [Path(f"{out_prefix}-seed{seed}.json") for seed in seeds]
+    existing = [str(t) for t in targets if t.exists()]
+    if existing:
+        out.write(f"refusing to overwrite {', '.join(existing)}: a search's output is written once\n")
+        return 2
+    vector_note = ""
+    with connect(args.db) as conn:
+        vectors = None
+        if args.paths == "vector":
+            try:
+                from .vector import VectorSearch
+
+                vectors = VectorSearch.load(conn)
+            except (ImportError, RuntimeError) as error:
+                out.write(f"{error}\n")
+                return 2
+            vector_note = f"`{vectors.embedder.name}`, question form {config.vector_query}"
+        cands = tune.collect(conn, half, config, vectors, bars=bars)
+    configured_block = cands.blocks[("literal", config.params["unit_share"])]
+    configured = tune.score_questions(configured_block, tune.config_weights(config), half, range(len(half)))
+    chosen, runs = tune.search(cands, args.paths, seeds, settings)
+    fold_results = tune.cross_validate(cands, args.paths, folds, seeds, settings)
+
+    out_prefix.parent.mkdir(parents=True, exist_ok=True)
+    written = {}
+    for run in runs:
+        note = (
+            f"Written by `bodycraft tune` from {_shown_path(args.config)}: the best setting of seed {run.seed} "
+            f"on the tuning half of {_shown_path(args.split)} (labels digest {split.labels_digest}), "
+            f"{args.paths} paths, mean NDCG@10 {run.fitness:.3f} there. Not a hand-set value."
+        )
+        raw = tune.weights_file(base_raw, run.best, args.paths, cands.shares, note)
+        for target in [Path(f"{out_prefix}-seed{run.seed}.json")] + ([targets[0]] if run is chosen else []):
+            with open(target, "x", encoding="utf-8") as handle:
+                json.dump(raw, handle, ensure_ascii=False, indent=2)
+                handle.write("\n")
+        written[run.seed] = _shown_path(f"{out_prefix}-seed{run.seed}.json")
+    sources = {
+        "labels": _shown_path(args.file),
+        "digest": split.labels_digest,
+        "split": _shown_path(args.split),
+        "db": _shown_path(args.db),
+        "config": _shown_path(args.config),
+        "base_digest": config.digest,
+        "segmenter": config.segmenter,
+        "vectors": vector_note,
+        "fold_seed": str(args.fold_seed),
+    }
+    out.write(
+        tune.render_report(
+            path_set=args.paths, cands=cands, configured=configured, chosen=chosen, runs=runs,
+            folds=fold_results, settings=settings, sources=sources, written=written,
+        )
+        + f"\nChosen: seed {chosen.seed}, written to `{_shown_path(str(targets[0]))}`.\n"
     )
     return 0
 
@@ -486,7 +616,32 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FIRST,SECOND",
         help="also compare two systems head to head, e.g. vector:plain,vector or rrf:section+fts@1,weights@0.5 (repeatable)",
     )
+    ev.add_argument(
+        "--weights",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help="also score with another weights file, as system weights:NAME (repeatable)",
+    )
     ev.add_argument("--detail", action="store_true", help="add the rank of the first relevant page per question")
+
+    tn = sub.add_parser("tune", help="search the profiles' weights on the tuning half (needs numpy)")
+    tn.add_argument("file", help="label file")
+    tn.add_argument("--split", required=True, help="split file made by `bodycraft split`")
+    tn.add_argument("--db", default="index.db", help="index file (default: index.db)")
+    tn.add_argument("--config", default=str(DEFAULT_CONFIG), help="base weights file (segmenter, question form)")
+    tn.add_argument("--paths", choices=("literal", "vector"), default="literal", help="paths whose weights are searched")
+    tn.add_argument("--seeds", default="1,2,3,4,5", help="independent runs (default: 1,2,3,4,5)")
+    tn.add_argument("--random", type=int, default=400, help="random settings per seed (default: 400)")
+    tn.add_argument("--population", type=int, default=40, help="genetic algorithm population (default: 40)")
+    tn.add_argument("--generations", type=int, default=40, help="genetic algorithm generations (default: 40)")
+    tn.add_argument("--folds", type=int, default=5, help="cross-validation folds (default: 5)")
+    tn.add_argument("--fold-seed", type=int, default=1, help="seed for dealing the folds (default: 1)")
+    tn.add_argument(
+        "--bar", action="append", default=[], metavar="PATHS@SHARE",
+        help="a rank fusion to compare the out-of-fold weights with, e.g. section,fts@1 (repeatable)",
+    )
+    tn.add_argument("--out", required=True, help="prefix for the weights files written: PREFIX-best.json, PREFIX-seedN.json")
     return parser
 
 
@@ -502,4 +657,6 @@ def main(argv: Optional[List[str]] = None, out: TextIO = sys.stdout, stdin: Text
         return _cmd_split(args, out)
     if args.command == "eval":
         return _cmd_eval(args, out)
+    if args.command == "tune":
+        return _cmd_tune(args, out)
     return _cmd_search(args, out, stdin)
