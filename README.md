@@ -8,10 +8,11 @@ of evidence. The hard question is not how to run them; it is how much to trust e
 This project answers that question with a search over a labelled evaluation set instead
 of intuition.
 
-> **Status.** Four of the five retrieval paths, the four scoring strategies, the merge and an
-> evaluation harness run end to end on a real corpus, from the command line. The vector path
-> is built and off by default; its tuning-half run is done under rules fixed before it, and
-> one held-out run is next, then the entity-graph path and the weight search. Every claim below is labelled either
+> **Status.** Every retrieval path but the entity graph, the four scoring strategies, the
+> merge and an evaluation harness run end to end on a real corpus, from the command line.
+> The vector path is evaluated and off by default: it clearly improves rank fusion, and is
+> ahead of the hand-set weights without enough evidence to switch it on. The entity-graph
+> path and the weight search are next. Every claim below is labelled either
 > **[design]** — intended behaviour, not yet built — or **[built]** — implemented and
 > covered by tests. Relevance numbers come from a question set over a public corpus, 39
 > questions in the first round and 99 in the second: settings are chosen on one half, and
@@ -343,7 +344,8 @@ its 74 rows without the vector path match the earlier tuning reports exactly):
   (paraphrases 0.275 to 0.347, symptoms 0.556 to 0.611, terms 0.771 to 0.804) and costs
   where they are strong (task questions 0.729 to 0.656, identifiers 0.777 to 0.744). One
   hand-set weight trades the two against each other; whether a searched set of weights can
-  keep the gain without the cost is a question for the weight search.
+  keep the gain without the cost is a question for the weight search. (This pattern by kind
+  did not replicate on the held-out half; see below.)
 - **Rule 3: the vector fusion is section titles, full text and vector at `unit_share` 1,**
   the best of the 63 settings with the vector path and of all 109 fusion settings tried.
   It beats the configured weights on 27 questions and loses 13 (p = 0.04), and the fusion
@@ -362,6 +364,43 @@ The held-out run, with the four comparisons of rule 4 as `--pair` rows:
 ```
 bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --half heldout --db data/k8s-zh.db --unit-share 1 --vector --rrf-paths section,fts,vector --rrf-paths section,fts --pair vector,weights@0.5 --pair weights+vector@0.5,weights@0.5 --pair rrf:section+fts+vector@1,weights@0.5 --pair rrf:section+fts+vector@1,rrf:section+fts@1 --detail
 ```
+
+Held-out result, run once after the rules and the tuning result were committed (commit
+`890c5c9`; full report: [`heldout-vector.md`](eval/k8s-zh/results/heldout-vector.md); its
+18 rows without the vector path match `heldout-fusion.md` exactly):
+
+| 49 held-out questions | NDCG@10 | MRR | Hit@1 | Hit@10 | vs weights (W/T/L) | p |
+|---|---|---|---|---|---|---|
+| configured weights (0.5) | 0.606 | 0.688 | 0.57 | 0.90 | – | – |
+| vector path alone | 0.569 | 0.666 | 0.57 | 0.82 | 20/5/24 | 0.65 |
+| `weights+vector` (0.5) | 0.657 | 0.746 | 0.67 | 0.92 | 26/7/16 | 0.16 |
+| fusion of section titles, full text and vector (1) | 0.654 | 0.769 | 0.69 | 0.96 | 26/8/15 | 0.12 |
+| fusion of section titles and full text (1) | 0.585 | 0.681 | 0.57 | 0.88 | 17/10/22 | 0.52 |
+
+- **Adding the vector path to rank fusion is a clear gain, on both halves.** Section titles
+  and full text with the vector path beat the same fusion without it on 31 questions and
+  lose 6 (p < 0.001; 29 against 7 on tuning): NDCG@10 0.585 to 0.654, Hit@1 0.57 to 0.69.
+  It is the one comparison of the four below 0.0125.
+- **Against the hand-set weights, nothing is settled.** The vector fusion (26 wins against
+  15, p = 0.12) and `weights+vector` (26 against 16, p = 0.16) are ahead of the weights on
+  both halves, by 0.01 to 0.05 in mean NDCG@10, never by enough to count. Alone, the vector
+  path is level with the weights again (20 against 24). The shipped weights keep it off, as
+  rule 2 decided on tuning data; nothing is chosen from these numbers.
+- **The tuning half's pattern by question kind does not replicate.** On tuning, adding the
+  path helped paraphrases and cost task questions; here task questions gain most (0.514 to
+  0.653) and paraphrases lose (0.452 to 0.417). Alone, the vector path scores 0.319 on
+  paraphrases, below full text alone (0.426): on three of the ten (q21, q62, q64) full text
+  puts a relevant page in the top two and the vector path puts it 14th or lower. Paraphrase
+  is what vectors were expected to be good at (see *Why five paths*); on this set the
+  evidence for it is mixed. With ten questions per kind, the figures by kind swing between
+  halves far more than the totals, and the reading under rule 2 that rested on them should
+  not be leaned on.
+- **At the top of the list,** `weights+vector` puts a relevant page first on eight
+  questions where the weights did not, and loses first place on three; four questions gain
+  a relevant page in the top ten and three lose one.
+- **The bar for the weight search.** A searched set of weights that uses the vector path
+  now has to beat this fusion (0.654 here); one over the literal paths alone keeps the
+  fusion of section titles and full text (0.585) as its bar.
 
 **First round, held-out half (19 questions).** The second round settles two of its open
 points: the weights do beat rank fusion, and combining beats section titles alone. Run
@@ -628,7 +667,7 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] Make tie-breaking independent of Python's string hashing, and list what that changes in the published reports
 - [x] The vector path: a local model, pinned, off by default, with the rules for evaluating it fixed before its first run
 - [x] The vector path on the tuning half (instruction kept; path stays off in the shipped weights; fusion of section titles, full text and vector chosen)
-- [ ] Report the vector path on the held-out half (four comparisons fixed in advance)
+- [x] Report the vector path on the held-out half (it clearly lifts rank fusion; against the hand-set weights, ahead but unproven)
 - [ ] Entity-graph path
 - [ ] Grid search, then a genetic algorithm with multi-run variance reporting
 - [ ] Ablation report
