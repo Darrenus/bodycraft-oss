@@ -112,7 +112,10 @@ def _best_unit(
             unit_file[unit_id] = file_id
     best: Dict[int, float] = {}
     for unit_id, found in unit_terms.items():
-        rate = sum(weights[t] for t in found) / total
+        # fsum is exact, so the rate does not depend on the order a set yields its terms
+        # in (which changes with Python's per-process string hashing): files whose best
+        # units hold the same terms tie exactly, and the tie is broken by path.
+        rate = math.fsum(weights[t] for t in found) / total
         file_id = unit_file[unit_id]
         if rate > best.get(file_id, 0.0):
             best[file_id] = rate

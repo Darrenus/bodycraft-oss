@@ -197,7 +197,7 @@ be below about 0.008 to count after a Bonferroni correction.
   tuning the paraphrases scored 0.28. The literal paths' weakness is real but smaller and
   more variable than the first round's four questions per kind suggested.
 
-**Next: rank fusion over only the paths that work.** The plausible reading above can be
+**Rank fusion over only the paths that work.** The plausible reading above can be
 tested. These rules were written before the run:
 
 1. On the 50 tuning questions, rank fusion runs over every subset of two or three of the
@@ -223,6 +223,46 @@ weights with `section+fts` at `unit_share` 1:
 ```
 bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --half heldout --db data/k8s-zh.db --unit-share 1 --rrf-paths section,fts
 ```
+
+Held-out result, run once after the rules and the tuning result were committed (commit
+`d4a38c3`; full report: [`heldout-fusion.md`](eval/k8s-zh/results/heldout-fusion.md)):
+
+| 49 held-out questions | NDCG@10 | MRR | Hit@1 | Hit@10 | vs weights (W/T/L) | p |
+|---|---|---|---|---|---|---|
+| configured weights (0.5) | 0.606 | 0.688 | 0.57 | 0.90 | – | – |
+| fusion of section titles and full text (1) | 0.585 | 0.681 | 0.57 | 0.88 | 17/10/22 | 0.52 |
+| fusion of all four paths (1) | 0.502 | 0.573 | 0.43 | 0.80 | 7/12/30 | < 0.001 |
+
+- **The tuning result replicates.** On both halves, leaving out file name and path closes
+  most of the gap between rank fusion and the weights: 0.510 to 0.588 against 0.622 on
+  tuning, 0.502 to 0.585 against 0.606 here. On neither half can the weights be told apart
+  from this fusion (22 wins against 18 on tuning, 22 against 17 here), and here the two put
+  a relevant page first equally often.
+- **So the plausible reading holds:** rank fusion lost mainly because it gave paths that
+  rarely find anything an equal vote, not because ranks carry less than the weighted rates.
+  These are questions seen once before, as rule 2 says, so this is a second look rather
+  than a fresh test.
+- **The bar for the weight search is now this fusion, not fusion of all four paths.** The
+  hand-set weights are ahead of it, but not by enough to show on 49 questions; a searched
+  set of weights has to beat it on held-out data to justify the search.
+
+**A tie-breaking bug, found while checking this run.** In the new report, full text alone at
+`unit_share` 1 did not match the same row in `heldout-2.md`, on the same questions with
+unchanged retrieval code. The cause: a file's best-unit rate added up term weights in the
+order a Python set yields them. That order changes from one process to the next (string
+hashing is randomised per process), and floating-point addition depends on order. Files
+that should tie came out a last bit apart, so the tie was decided by that bit instead of
+by path as intended; held-out q46 put its first relevant page 7th or 11th depending on the
+run. The sum is now exact (`math.fsum`), and a test runs it under 16 hash seeds. Re-running
+every published report with the fix changes 32 numbers in five of the nine reports, listed
+in [`rerun-after-fsum.md`](eval/k8s-zh/results/rerun-after-fsum.md). None of them is quoted
+in this README or was used to choose anything: the configured weights at `unit_share` 0.5
+do not change in any report, nor does any comparison fixed in advance, apart from the MRR
+of four-path fusion in the second round (0.572 to 0.573). The largest changes are in the
+first round's held-out report, in rows at other settings (full text alone at 0.5 gains one
+first place, Hit@1 0.42 to 0.47). The old code, run under many hash seeds, gives back each
+published value under some seed, so each report is one of the outcomes it could give; the
+published reports are left as they were run.
 
 **First round, held-out half (19 questions).** The second round settles two of its open
 points: the weights do beat rank fusion, and combining beats section titles alone. Run
@@ -484,7 +524,8 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] Review batch 2, extend the split, re-run the tuning comparisons on 50 questions (nothing changes)
 - [x] Report on the 49 held-out questions, and on the 30 of them no result had been seen for (weights beat rank fusion; segmenters level)
 - [x] A rank-fusion baseline over only the paths that work, chosen on tuning data (section titles and full text)
-- [ ] Report that baseline on the held-out half
+- [x] Report that baseline on the held-out half (it replicates: level with the weights, well ahead of four-path fusion)
+- [x] Make tie-breaking independent of Python's string hashing, and list what that changes in the published reports
 - [ ] Vector and entity-graph paths
 - [ ] Grid search, then a genetic algorithm with multi-run variance reporting
 - [ ] Ablation report

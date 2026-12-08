@@ -1,6 +1,14 @@
+import math
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 from bodycraft.retrieve import idf, retrieve, term_weights
+
+SRC = str(Path(__file__).resolve().parents[1] / "src")
 
 
 def by_path(matches):
@@ -97,3 +105,21 @@ def test_unit_share_trades_whole_file_coverage_for_terms_found_together(indexed)
 def test_name_and_path_rates_do_not_depend_on_unit_share(indexed):
     rates = [by_path(retrieve(indexed, ["storage"], unit_share=s)[1])["concepts/storage/持久卷.md"].rates for s in (0.0, 1.0)]
     assert rates[0]["file_path"] == rates[1]["file_path"] == 1.0
+
+
+def test_best_unit_rate_does_not_depend_on_string_hashing():
+    # A set yields its terms in an order that changes with PYTHONHASHSEED, and float
+    # addition depends on order: (0.1 + 0.2) + 0.3 != (0.3 + 0.2) + 0.1. Summed in set
+    # order, files that should tie came out a last bit apart, and the tie was decided by
+    # that bit instead of by path; a held-out question moved from 7th to 11th.
+    code = (
+        "from bodycraft.retrieve import _best_unit\n"
+        "w = {'alpha': 0.1, 'beta': 0.2, 'gamma': 0.3}\n"
+        "print(repr(_best_unit({t: [(1, 7)] for t in w}, w, 1.0)[7]))\n"
+    )
+    seen = set()
+    for seed in range(16):
+        env = dict(os.environ, PYTHONHASHSEED=str(seed), PYTHONPATH=SRC)
+        done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
+        seen.add(done.stdout.strip())
+    assert seen == {repr(math.fsum([0.1, 0.2, 0.3]))}
