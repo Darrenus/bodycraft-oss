@@ -15,9 +15,9 @@ of intuition.
 > is built and run: on 50 tuning questions its gain does not survive cross-validation, so
 > the hand-set weights stay; on the held-out half the searched weights beat the configured
 > ones only together with the vector path, and do not clearly beat rank fusion. Ablation is
-> built and run on the tuning half: section titles and full text carry the ranking, and
-> with the vector path off the four-profile merge is in practice one profile. Its held-out
-> run is next, then the entity-graph path. Every claim below is labelled either
+> built and run on both halves: section titles and full text carry the ranking, the file
+> name and path are not shown to help on this corpus, and with the vector path off the
+> four-profile merge is in practice one profile. The entity-graph path is next. Every claim below is labelled either
 > **[design]** — intended behaviour, not yet built — or **[built]** — implemented and
 > covered by tests. Relevance numbers come from a question set over a public corpus, 39
 > questions in the first round and 99 in the second: settings are chosen on one half, and
@@ -140,9 +140,10 @@ The plan, following the approach credited above:
 
 5. **Ablate.** **[built]** Switch each path off and measure the loss. A path that costs
    complexity and returns nothing should be deleted, not defended; one corpus is not
-   enough to show that it returns nothing. On the tuning half, section titles and full
-   text earn their place, and with the vector path off the four-profile merge is in
-   practice one profile (see [Evaluation](#evaluation)).
+   enough to show that it returns nothing. Section titles and full text earn their place
+   on both halves; the file name and path are not shown to on this corpus; and with the
+   vector path off the four-profile merge is in practice one profile (see
+   [Evaluation](#evaluation)).
 
 ## Evaluation
 
@@ -654,11 +655,63 @@ The same weights with the vector path on, as a description (0.632 with every com
   stays off.
 
 The held-out run (rule 4's four comparisons are the first four rows of its ablation
-section):
+section), pinned before it ran:
 
 ```
 bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --half heldout --db data/k8s-zh.db --unit-share 0.5 --vector --ablate --detail
 ```
+
+Held-out result, run once after the rules, the tuning result and this command were
+committed (commit `dbb0c92`; full report:
+[`heldout-ablation.md`](eval/k8s-zh/results/heldout-ablation.md); its eight rows without
+ablation and its per-question ranks match `heldout-vector.md` exactly). This is the fifth
+report on these 49 questions, with the caveat of rule 4.
+
+| shipped weights, 0.606 on the 49 held-out questions; switched off | NDCG@10 without | change | helped / no change / hurt | p | below 0.0125 | tuning half |
+|---|---|---|---|---|---|---|
+| section titles (path) | 0.494 | −0.112 | 31/6/12 | 0.005 | **yes** | 33/11/6 |
+| full text (path) | 0.508 | −0.098 | 29/11/9 | 0.002 | **yes** | 27/12/11 |
+| file name (path) | 0.588 | −0.019 | 14/24/11 | 0.69 | no | 15/25/10 |
+| file path (path) | 0.610 | +0.003 | 0/48/1 | 1.00 | no | 5/41/4 |
+| `precise` (profile) | 0.607 | +0.001 | 5/40/4 | 1.00 | – | 7/39/4 |
+| `balanced`, `multi`, `semantic` (profiles) | 0.606 | 0.000 | 0/49/0 | 1.00 | – | 0/50/0 |
+
+- **Section titles and full text earn their place again, past the corrected threshold.**
+  Without section titles, 31 questions get worse and 12 better (p = 0.005); without full
+  text, 29 and 9 (p = 0.002).
+- **They carry different questions.** Without section titles, term questions fall from
+  0.777 to 0.583, as on tuning (0.771 to 0.590), and how-to questions from 0.514 to 0.326.
+  Without full text, paraphrases fall from 0.452 to 0.184, a far larger drop than on
+  tuning (0.275 to 0.239).
+- **The file name: the same picture as on tuning.** 0.019 lower without it, 14 questions
+  worse and 11 better (p = 0.69): it helps some questions and costs others, and is not
+  shown to earn its place on this corpus.
+- **The file path: nothing.** 48 of the 49 questions are unchanged, and the one that
+  changes (q81) scores higher without it.
+- **The profile merge is one profile in practice, on both halves.** `balanced`, `multi`
+  and `semantic` change no question; switching `precise` off moves nine, five down and four
+  up, and the mean by 0.001.
+
+The same weights with the vector path on, as a description (0.657 with every component):
+
+| `weights+vector`, switched off | NDCG@10 without | change | helped / no change / hurt | p | tuning half |
+|---|---|---|---|---|---|
+| section titles | 0.639 | −0.018 | 18/24/7 | 0.04 | 19/24/7 |
+| full text | 0.626 | −0.031 | 26/17/6 | < 0.001 | 18/25/7 |
+| file name | 0.651 | −0.005 | 6/40/3 | 0.51 | 7/40/3 |
+| file path | 0.657 | −0.000 | 1/48/0 | 1.00 | 1/47/2 |
+| vector | 0.606 | −0.050 | 26/7/16 | 0.16 | 21/10/19 |
+| `precise` | 0.657 | +0.000 | 0/48/1 | 1.00 | 1/48/1 |
+| `balanced`, `multi` | 0.657 | 0.000 | 0/49/0 | 1.00 | 0/50/0 |
+| `semantic` | 0.672 | +0.015 | 16/10/23 | 0.34 | 13/18/19 |
+
+- **Switching the vector path off gives back `weights`** (0.606; 26 questions against 16,
+  as in the vector path's held-out run).
+- **Dropping `semantic` raises `weights+vector` again, by less**: 0.657 to 0.672, 23
+  questions better and 16 worse (p = 0.34). The direction repeats on both halves; the
+  pattern by kind does not: here paraphrases (0.417 to 0.491), identifiers and
+  troubleshooting gain, while how-to (0.653 to 0.611) and term questions (0.877 to 0.850)
+  lose. It remains a description, and the vector path stays off.
 
 **First round, held-out half (19 questions).** The second round settles two of its open
 points: the weights do beat rank fusion, and combining beats section titles alone. Run
@@ -931,7 +984,7 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] Weight search: a random stage, then a genetic algorithm, five seeds, cross-validated on the tuning half (its gain does not survive cross-validation; the hand-set weights stay)
 - [x] Report the searched weights on the held-out half (with the vector path they beat the configured weights, most of it from turning the path on; neither search clearly beats rank fusion)
 - [x] Ablation on the tuning half (section titles and full text earn their place; file name, file path and three of the four profiles are not shown to; nothing changes)
-- [ ] Report the ablation on the held-out half (four comparisons fixed in advance)
+- [x] Report the ablation on the held-out half (section titles and full text pass the corrected threshold; file name and path do not)
 
 ## License
 
