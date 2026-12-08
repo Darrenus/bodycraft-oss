@@ -30,9 +30,22 @@ score those settings.
 - ``rrf:<paths>``, on request: rank fusion over a subset of the paths, e.g.
   ``rrf:section+fts``. Plain ``rrf`` gives every path an equal vote, including paths that
   alone almost never find a relevant page; a subset shows whether that is what costs it.
+- With vectors (``vector.py``), on request: ``vector``, the vector path alone, its
+  question embedded in the configured form; ``vector:<form>`` for each other form asked
+  for; ``weights+vector``, the configured profiles with the vector path's rates added;
+  and ``vector`` becomes a path that ``rrf:<paths>`` can fuse. Plain ``rrf`` and
+  ``weights`` stay the four literal paths, so reports made before the vector path existed
+  can still be reproduced.
+
+**Pairs.** The main table compares every system with the configured weights. Any other
+comparison can be named in advance, ``first,second`` with ``system@unit_share`` on each
+side where the system depends on it (e.g. ``vector:plain,vector`` or
+``rrf:section+fts+vector@1,rrf:section+fts@1``), and is reported with its own wins, ties,
+losses and sign test, so a comparison fixed before a run is computed by the same code as
+everything else.
 
 ``section``, ``fts``, ``rrf`` and ``weights`` depend on ``unit_share`` and are run at
-every value asked for. ``file_name`` and ``file_path`` do not, and are run once. Every
+every value asked for. ``file_name``, ``file_path`` and ``vector`` do not, and are run once. Every
 system can also be run under more than one query segmenter (``query.py``), to compare
 how Chinese questions are split.
 
@@ -65,15 +78,26 @@ from .score import score_files
 RRF_K = 60
 CUTOFF = 10
 UNIT_SHARE_GRID = (0.0, 0.25, 0.5, 0.75, 1.0)
-SHARE_FREE = ("file_name", "file_path")  # paths whose rates do not depend on unit_share
-SYSTEMS = LITERAL_PATHS + ("rrf", "weights")
+SHARE_FREE = ("file_name", "file_path", "vector")  # paths whose rates do not depend on unit_share
+VECTOR_PATHS = LITERAL_PATHS + ("vector",)
+SYSTEMS = LITERAL_PATHS + ("vector", "rrf", "weights", "weights+vector")
 FUSION_PREFIX = "rrf:"
-# every subset of two or more paths short of all four, which is plain ``rrf``
-ALL_FUSIONS: Tuple[Tuple[str, ...], ...] = tuple(
-    tuple(p for n, p in enumerate(LITERAL_PATHS) if mask >> n & 1)
-    for mask in range(1, 2 ** len(LITERAL_PATHS) - 1)
-    if bin(mask).count("1") >= 2
-)
+VARIANT_PREFIX = "vector:"
+
+
+def fusion_subsets(paths: Sequence[str]) -> Tuple[Tuple[str, ...], ...]:
+    """Every subset of two or more of ``paths``, except the four literal paths, which is plain ``rrf``."""
+    return tuple(
+        subset
+        for subset in (
+            tuple(p for n, p in enumerate(paths) if mask >> n & 1) for mask in range(1, 2 ** len(paths))
+        )
+        if len(subset) >= 2 and subset != LITERAL_PATHS
+    )
+
+
+# every subset of the literal paths, as before the vector path existed
+ALL_FUSIONS: Tuple[Tuple[str, ...], ...] = fusion_subsets(LITERAL_PATHS)
 HALVES = ("tuning", "heldout")
 METRICS = ("ndcg@10", "mrr", "hit@1", "hit@10", "p@10")
 
@@ -300,14 +324,23 @@ def evaluate(
     unit_shares: Sequence[float] = UNIT_SHARE_GRID,
     segmenters: Optional[Sequence[str]] = None,
     fusions: Sequence[Sequence[str]] = (),
+    vectors=None,
+    vector_queries: Optional[Sequence[str]] = None,
 ) -> List[SystemRun]:
     """Every system on every question, ordered by system, ``unit_share`` and segmenter.
 
     ``segmenters`` defaults to the configured one. ``fusions`` adds rank fusion over each
-    given subset of paths. Searches are not logged: an evaluation is not usage.
+    given subset of paths. ``vectors`` (a ``vector.VectorSearch``) adds the vector systems;
+    ``vector_queries`` lists the question forms to run, the first being the one the other
+    vector systems use (default: the configured form). Searches are not logged: an
+    evaluation is not usage.
     """
     segmenters = list(segmenters or [config.segmenter])
     fusions = [tuple(subset) for subset in fusions]
+    if any("vector" in subset for subset in fusions) and vectors is None:
+        raise ValueError("fusing the vector path needs vectors")
+    forms = list(dict.fromkeys(vector_queries or [config.vector_query])) if vectors is not None else []
+    vector_rates = {(q.qid, form): vectors.rates(q.question, form) for q in questions for form in forms}
     runs: Dict[Tuple[str, Optional[float], str], SystemRun] = {}
 
     def record(system: str, share: Optional[float], seg: str, q: LabelledQuestion, ranking: Ranking) -> None:
@@ -322,57 +355,91 @@ def evaluate(
         for i, share in enumerate(unit_shares):
             for q in questions:
                 terms = analyzed[q.qid]
-                _, matches = retrieve(conn, terms.terms, terms.pieces, unit_share=share)
-                by_path = {dim: rank_by_path(matches, dim) for dim in LITERAL_PATHS}
-                for dim in LITERAL_PATHS:
+                rates = vector_rates[(q.qid, forms[0])] if forms else None
+                _, matches = retrieve(conn, terms.terms, terms.pieces, unit_share=share, vector_rates=rates)
+                paths = VECTOR_PATHS if forms else LITERAL_PATHS
+                by_path = {dim: rank_by_path(matches, dim) for dim in paths}
+                for dim in paths:
                     if dim not in SHARE_FREE:
                         record(dim, share, seg, q, by_path[dim])
                     elif i == 0:
                         record(dim, None, seg, q, by_path[dim])
-                record("rrf", share, seg, q, rrf(by_path.values()))
+                if i == 0:
+                    for form in forms[1:]:
+                        record(VARIANT_PREFIX + form, None, seg, q, vectors.ranking(vector_rates[(q.qid, form)]))
+                record("rrf", share, seg, q, rrf(by_path[dim] for dim in LITERAL_PATHS))
                 for subset in fusions:
                     free = all(dim in SHARE_FREE for dim in subset)
                     if not free or i == 0:
                         record(fusion_name(subset), None if free else share, seg, q, rrf(by_path[d] for d in subset))
-                record("weights", share, seg, q, [(f.rel_path, f.score) for f in score_files(matches, config)])
+                literal = _literal_only(matches) if forms else matches
+                record("weights", share, seg, q, [(f.rel_path, f.score) for f in score_files(literal, config)])
+                if forms:
+                    record("weights+vector", share, seg, q, [(f.rel_path, f.score) for f in score_files(matches, config)])
 
     order = {system: n for n, system in enumerate(SYSTEMS)}
 
     def rank(r: SystemRun) -> Tuple[float, str, float, int]:
-        place = order["rrf"] + 0.5 if r.system.startswith(FUSION_PREFIX) else order[r.system]
+        if r.system.startswith(FUSION_PREFIX):
+            place = order["rrf"] + 0.5
+        elif r.system.startswith(VARIANT_PREFIX):
+            place = order["vector"] + 0.5
+        else:
+            place = order[r.system]
         return (place, r.system, -1.0 if r.unit_share is None else r.unit_share, segmenters.index(r.segmenter))
 
     return sorted(runs.values(), key=rank)
+
+
+def _literal_only(matches: Iterable[FileMatch]) -> List[FileMatch]:
+    """The files a literal path hit, with the vector rate taken out: what ``weights`` saw before vectors."""
+    return [
+        FileMatch(m.file_id, m.rel_path, {**m.rates, "vector": 0.0}, {d: t for d, t in m.matched.items() if d != "vector"})
+        for m in matches
+        if any(m.rates.get(dim, 0.0) > 0.0 for dim in LITERAL_PATHS)
+    ]
 
 
 def fusion_name(paths: Sequence[str]) -> str:
     return FUSION_PREFIX + "+".join(paths)
 
 
-def parse_fusions(specs: Sequence[str]) -> List[Tuple[str, ...]]:
-    """``["all"]`` -> every subset; ``["section,fts"]`` -> that subset, in path order."""
+def parse_fusions(specs: Sequence[str], paths: Sequence[str] = LITERAL_PATHS) -> List[Tuple[str, ...]]:
+    """``["all"]`` -> every subset of ``paths``; ``["section,fts"]`` -> that subset, in path order."""
     chosen: List[Tuple[str, ...]] = []
     for spec in specs:
         if spec.strip() == "all":
-            chosen.extend(ALL_FUSIONS)
+            chosen.extend(fusion_subsets(paths))
             continue
         names = [part.strip() for part in spec.split(",") if part.strip()]
-        unknown = [name for name in names if name not in LITERAL_PATHS]
+        unknown = [name for name in names if name not in paths]
         if unknown:
-            raise ValueError(f"unknown path {unknown} in --rrf-paths; use {LITERAL_PATHS}")
-        subset = tuple(p for p in LITERAL_PATHS if p in names)
+            hint = " (the vector path needs --vector)" if "vector" in unknown else ""
+            raise ValueError(f"unknown path {unknown} in --rrf-paths; use {tuple(paths)}{hint}")
+        subset = tuple(p for p in paths if p in names)
         if len(subset) < 2:
             raise ValueError(f"--rrf-paths {spec!r}: fusion needs at least two paths")
-        if len(subset) == len(LITERAL_PATHS):
-            raise ValueError("--rrf-paths: all four paths is plain rrf, which always runs")
+        if subset == LITERAL_PATHS:
+            raise ValueError("--rrf-paths: all four literal paths is plain rrf, which always runs")
         chosen.append(subset)
     return list(dict.fromkeys(chosen))
 
 
-def best_fusion(runs: Iterable[SystemRun], qids: Iterable[str], segmenter: str) -> Optional[SystemRun]:
-    """The fusion run with the highest mean NDCG@10; ties go to fewer paths, then the lower unit_share."""
+def best_fusion(
+    runs: Iterable[SystemRun], qids: Iterable[str], segmenter: str, require: Optional[str] = None
+) -> Optional[SystemRun]:
+    """The fusion run with the highest mean NDCG@10; ties go to fewer paths, then the lower unit_share.
+
+    ``require`` keeps only the fusions that include that path.
+    """
     qids = list(qids)
-    candidates = [r for r in runs if r.system.startswith(FUSION_PREFIX) and r.segmenter == segmenter]
+    candidates = [
+        r
+        for r in runs
+        if r.system.startswith(FUSION_PREFIX)
+        and r.segmenter == segmenter
+        and (require is None or require in r.system[len(FUSION_PREFIX):].split("+"))
+    ]
     if not candidates:
         return None
     return max(
@@ -405,6 +472,53 @@ def parse_unit_shares(text: str, configured: float) -> List[float]:
                 raise ValueError(f"unit_share {value} is outside [{low}, {high}]")
             values.add(value)
     return sorted(values)
+
+
+Pair = Tuple[Tuple[str, Optional[float]], Tuple[str, Optional[float]]]
+
+
+def share_free(system: str) -> bool:
+    """Whether ``system`` is run once rather than at every ``unit_share``."""
+    if system.startswith(FUSION_PREFIX):
+        return all(dim in SHARE_FREE for dim in system[len(FUSION_PREFIX):].split("+"))
+    return system in SHARE_FREE or system.startswith(VARIANT_PREFIX)
+
+
+def parse_pairs(specs: Sequence[str]) -> List[Pair]:
+    """``["vector:plain,vector", "weights+vector@0.5,weights@0.5"]`` -> ((system, unit_share), (system, unit_share))."""
+    pairs: List[Pair] = []
+    for spec in specs:
+        sides = [part.strip() for part in spec.split(",")]
+        if len(sides) != 2 or not all(sides):
+            raise ValueError(f"--pair {spec!r}: name two systems, first,second")
+        parsed = []
+        for side in sides:
+            system, at, share = side.partition("@")
+            try:
+                parsed.append((system, float(share) if at else None))
+            except ValueError:
+                raise ValueError(f"--pair {spec!r}: {share!r} is not a unit_share") from None
+        pairs.append((parsed[0], parsed[1]))
+    return pairs
+
+
+def check_pairs(pairs: Sequence[Pair], systems: Iterable[str], unit_shares: Sequence[float]) -> None:
+    """Every side of every pair names a system that will run, at a ``unit_share`` it runs at."""
+    systems = set(systems)
+    for pair in pairs:
+        for system, share in pair:
+            if system not in systems:
+                raise ValueError(f"--pair: no system {system!r} in this run; it has {', '.join(sorted(systems))}")
+            if share_free(system) and share is not None:
+                raise ValueError(f"--pair: {system} does not depend on unit_share; leave out @{share:g}")
+            if not share_free(system) and share not in unit_shares:
+                raise ValueError(
+                    f"--pair: give {system} a unit_share this run tries (@{', @'.join(f'{v:g}' for v in unit_shares)})"
+                )
+
+
+def pair_label(system: str, share: Optional[float]) -> str:
+    return system if share is None else f"{system} u={share:g}"
 
 
 def best_share(
@@ -466,9 +580,11 @@ def render_report(
     config: WeightConfig,
     sources: Mapping[str, str],
     detail: bool = False,
+    pairs: Sequence[Pair] = (),
 ) -> str:
     """A Markdown report of ``runs`` on the questions of ``half``."""
     configured = config.params["unit_share"]
+    every_run = {(r.system, r.unit_share): r for r in runs if r.segmenter == config.segmenter}
     fused = [r for r in runs if r.system.startswith(FUSION_PREFIX) and r.segmenter == config.segmenter]
     runs = [r for r in runs if not r.system.startswith(FUSION_PREFIX)]
     segmenters = list(dict.fromkeys(r.segmenter for r in runs))
@@ -491,6 +607,7 @@ def render_report(
         f"- index: `{sources['db']}`, {sources['files']} files",
         f"- weights: `{sources['config']}`, digest `{config.digest}`; configured unit_share {configured:g}, "
         f"segmenter {config.segmenter}" + (f"; compared: {', '.join(segmenters)}" if compared else ""),
+        *([f"- vectors: {sources['vectors']}"] if sources.get("vectors") else []),
         "",
     ]
     if half == "heldout":
@@ -552,6 +669,31 @@ def render_report(
                 f"Best on this half: {best.system[len(FUSION_PREFIX):]} at unit_share {share} "
                 "(highest mean NDCG@10; a tie goes to fewer paths, then the lower unit_share).",
             ]
+            with_vector = best_fusion(fused, qids, config.segmenter, require="vector")
+            if with_vector is not None and with_vector is not best:
+                share = "–" if with_vector.unit_share is None else f"{with_vector.unit_share:g}"
+                lines.append(
+                    f"Best that includes the vector path: {with_vector.system[len(FUSION_PREFIX):]} at unit_share {share}."
+                )
+
+    if pairs:
+        lines += [
+            "",
+            "## Pairs compared",
+            "",
+            f"Each row compares two systems named before the run (segmenter {config.segmenter}): W/T/L counts the "
+            "questions on which the first scored a higher, equal or lower NDCG@10 than the second.",
+            "",
+            "| first | second | NDCG@10 first | NDCG@10 second | W/T/L | p |",
+            "|---|---|---|---|---|---|",
+        ]
+        for first, second in pairs:
+            a_run, b_run = every_run[first], every_run[second]
+            w, t, l = wins_ties_losses(a_run, b_run, qids)
+            lines.append(
+                f"| {pair_label(*first)} | {pair_label(*second)} | {a_run.mean(qids)['ndcg@10']:.3f} "
+                f"| {b_run.mean(qids)['ndcg@10']:.3f} | {w}/{t}/{l} | {_p(sign_test_p(w, l))} |"
+            )
 
     at_configured = [r for r in runs if r.unit_share in (None, configured)]
     if compared:

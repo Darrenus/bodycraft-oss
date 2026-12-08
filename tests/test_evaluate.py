@@ -14,6 +14,9 @@ from bodycraft.evaluate import (
     extend_split,
     first_relevant,
     parse_fusions,
+    check_pairs,
+    parse_pairs,
+    share_free,
     load_split,
     make_split,
     parse_unit_shares,
@@ -258,3 +261,24 @@ def test_fusion_over_a_subset_runs_alongside_the_systems(indexed):
     assert names.index(("rrf", 0.5)) < names.index(("rrf:file_name+file_path", None)) < names.index(("weights", 0.0))
     best = best_fusion(runs, ["q1"], "bigram")
     assert best is not None and best.system.startswith("rrf:")
+
+
+def test_pairs_name_two_systems_that_the_run_has():
+    assert parse_pairs(["vector:plain,vector", "rrf:section+fts@1, weights@0.5"]) == [
+        (("vector:plain", None), ("vector", None)),
+        (("rrf:section+fts", 1.0), ("weights", 0.5)),
+    ]
+    assert share_free("vector") and share_free("vector:plain") and share_free("rrf:file_name+vector")
+    assert not share_free("weights+vector") and not share_free("rrf:section+vector")
+    systems, shares = ("vector", "vector:plain", "weights", "rrf:section+fts"), (0.0, 0.5)
+    check_pairs(parse_pairs(["vector:plain,vector", "rrf:section+fts@0,weights@0.5"]), systems, shares)
+    for spec, message in (
+        ("vector", "name two systems"),
+        ("vector,weights@x", "not a unit_share"),
+        ("vector,fts@0.5", "no system 'fts'"),
+        ("vector@0.5,weights@0.5", "does not depend on unit_share"),
+        ("vector,weights", "give weights a unit_share"),
+        ("vector,weights@1", "give weights a unit_share"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            check_pairs(parse_pairs([spec]), systems, shares)

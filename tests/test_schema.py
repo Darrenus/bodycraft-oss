@@ -18,6 +18,8 @@ def test_every_table_is_created(conn):
         "file_chunks",
         "chunk_fts",
         "section_index",
+        "chunk_vectors",
+        "vector_meta",
         "entities",
         "file_entities",
         "search_log",

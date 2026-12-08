@@ -10,6 +10,11 @@ features only, never text. Because the rates are kept, a logged search can be
 re-scored under different profile weights without running retrieval again, which is
 what makes a weight search over many queries cheap. Changing a ``params`` value
 changes the rates themselves, so that needs retrieval to run again.
+
+The vector path runs when the weights file turns it on (``"vector": true``). The
+``Searcher`` then loads the index's vectors and their embedder the first time they are
+needed, and keeps them; an index without current vectors is an error, not a silent
+fallback to the literal paths.
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ class SearchResult:
     results: List[ScoredFile]  # every retrieved file, best first
     config_digest: str
     search_id: Optional[int] = None  # row in search_log, if logged
+    vector: bool = False  # whether the vector path ran
 
     def top(self, n: int) -> List[ScoredFile]:
         return self.results[:n]
@@ -56,14 +62,20 @@ def _log_row(file: ScoredFile) -> dict:
 
 
 def search(
-    conn: sqlite3.Connection, query: str, config: WeightConfig, *, log: bool = True
+    conn: sqlite3.Connection, query: str, config: WeightConfig, *, log: bool = True, vectors=None
 ) -> SearchResult:
+    """``vectors`` is a ``vector.VectorSearch``, needed when the config turns the vector path on."""
+    vector_rates = None
+    if config.vector:
+        if vectors is None:
+            raise ValueError("the weights file turns the vector path on, but no vectors were given")
+        vector_rates = vectors.rates(query, config.vector_query)
     analyzed = analyze_query(query, segmenter=config.segmenter)
     weights, matches = retrieve(
-        conn, analyzed.terms, analyzed.pieces, unit_share=config.params["unit_share"]
+        conn, analyzed.terms, analyzed.pieces, unit_share=config.params["unit_share"], vector_rates=vector_rates
     )
     ranked = score_files(matches, config)
-    result = SearchResult(query, weights, ranked, config.digest)
+    result = SearchResult(query, weights, ranked, config.digest, vector=config.vector)
     if log:
         with conn:
             result.search_id = conn.execute(
@@ -84,9 +96,15 @@ class Searcher:
     def __init__(self, db_path: str | Path, config_path: str | Path) -> None:
         self.conn = connect(db_path)
         self.config_store = ConfigStore(config_path)
+        self._vectors = None
 
     def search(self, query: str, *, log: bool = True) -> SearchResult:
-        return search(self.conn, query, self.config_store.get(), log=log)
+        config = self.config_store.get()
+        if config.vector and self._vectors is None:
+            from .vector import VectorSearch  # numpy and the model only when asked for
+
+            self._vectors = VectorSearch.load(self.conn)
+        return search(self.conn, query, config, log=log, vectors=self._vectors)
 
     def close(self) -> None:
         self.conn.close()

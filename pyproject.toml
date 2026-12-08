@@ -15,8 +15,9 @@ dependencies = ["jieba>=0.42"]  # Chinese word segmentation for the query analys
 bodycraft = "bodycraft.cli:main"
 
 [project.optional-dependencies]
-# The pipeline runs offline without these. A real embedding model is opt-in.
-vector = ["sentence-transformers>=3.0"]
+# The pipeline runs without these; the vector path is opt-in. numpy alone runs it with the
+# lexical `hash` stand-in (tests, offline); sentence-transformers adds the real model.
+vector = ["numpy>=1.21", "sentence-transformers>=3.0"]
 dev = ["pytest>=8.0"]
 
 [tool.setuptools.packages.find]

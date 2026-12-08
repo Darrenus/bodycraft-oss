@@ -9,8 +9,9 @@ This project answers that question with a search over a labelled evaluation set 
 of intuition.
 
 > **Status.** Four of the five retrieval paths, the four scoring strategies, the merge and an
-> evaluation harness run end to end on a real corpus, from the command line. The vector and
-> entity-graph paths and the weight search are next. Every claim below is labelled either
+> evaluation harness run end to end on a real corpus, from the command line. The vector path
+> is built and off by default; its tuning-half run is done under rules fixed before it, and
+> one held-out run is next, then the entity-graph path and the weight search. Every claim below is labelled either
 > **[design]** — intended behaviour, not yet built — or **[built]** — implemented and
 > covered by tests. Relevance numbers come from a question set over a public corpus, 39
 > questions in the first round and 99 in the second: settings are chosen on one half, and
@@ -54,6 +55,17 @@ the columns add up to the score. `weights` is the fingerprint of the weight file
 produced the ranking. With no query, `bodycraft search` reads one query per line, and
 re-reads the weight file whenever it changes, so a weight edit shows on the next query.
 Snippets are printed under each result; they are left out above.
+
+The vector path is optional and needs a local embedding model (no API either):
+
+```bash
+pip install -e ".[vector]"             # numpy and sentence-transformers (with PyTorch, CPU is enough)
+bodycraft embed --db data/k8s-zh.db    # downloads BAAI/bge-small-zh-v1.5 (about 100 MB) once
+```
+
+It stays off until a weights file sets `"vector": true`; `bodycraft eval --vector` runs it
+alongside the other systems. `bodycraft embed --model hash` uses a lexical stand-in instead
+of a model, which needs only numpy and says nothing about how well vectors retrieve.
 
 On one laptop (Apple M5) indexing the 1,697 files takes about 2 seconds and a query
 between 0.06 and 0.25 seconds. That is a single measurement, not a benchmark.
@@ -264,6 +276,93 @@ first place, Hit@1 0.42 to 0.47). The old code, run under many hash seeds, gives
 published value under some seed, so each report is one of the outcomes it could give; the
 published reports are left as they were run.
 
+**The vector path: rules fixed before its first run.** [built] `bodycraft embed` embeds
+every chunk, together with its section title, with BAAI/bge-small-zh-v1.5 (512 dimensions,
+MIT licence, pinned to one revision, on the CPU): 17,574 chunks in about two and a half
+minutes on the laptop above. A question is embedded the same way. A file scores the cosine
+of its best chunk; the path's hits are the 100 files that score highest (a fixed cut, not
+tuned), and their rate runs from 1 for the best file down towards 0 at the first file below
+the cut. The rate is relative because raw cosines bunch together: on six questions written
+for this check, none from the question set, the best file scored 0.65 to 0.76 and the 100th
+0.48 to 0.65, so a cosine rate would add nearly the same to every hit. Only the weighted
+profiles see this scale; the vector path's own ranking, and rank fusion, use only the order.
+The same index and question give the same ranking from run to run (checked byte for byte
+across processes). The path is off in the shipped weights (`"vector": false`, which leaves
+their fingerprint as it was), and no result of it on the question set has been seen. These
+rules were written before the first run:
+
+1. **Question form, tuning half.** The model card suggests putting a retrieval instruction
+   in front of short questions and leaves the choice to measurement. The vector path alone
+   runs both ways; the instruction stays unless the plain question wins more of the 50
+   questions, with p < 0.05, and has the higher mean NDCG@10. Everything below uses the form
+   kept; if that is the plain one, rules 2 and 3 are run again with it, and only that run
+   counts.
+2. **On or off in the shipped weights.** The profiles have given the vector path a weight
+   from the start, set by hand with the others (0.5 to 2.5 of each profile's 6).
+   `weights+vector` is those profiles with the vector rates added, at `unit_share` 0.5. The
+   shipped weights turn the path on only if `weights+vector` beats the literal weights on the
+   tuning half by the same bar: more wins, p < 0.05, higher mean.
+3. **Rank fusion with the vector path.** Fusion runs over every subset of the five paths
+   that includes the vector path (15), at every `unit_share`. The highest mean NDCG@10 is the
+   vector fusion; a tie goes to fewer paths, then the lower value.
+4. **One held-out run, four comparisons fixed now:** the vector path alone against the
+   configured weights; `weights+vector` against the configured weights; the vector fusion
+   against the configured weights; and the vector fusion against the fusion of section titles
+   and full text at `unit_share` 1, the current bar. With four, p has to be below 0.0125 to
+   count. NDCG@10 by question type is reported for the vector path, paraphrases above all,
+   since they are what it is for; with about ten questions per kind those are descriptions,
+   not tests. The 49 held-out questions have been reported on twice, but no vector result on
+   them, or on any question, has been seen.
+
+The labels stay frozen. They list the pages the drafter and the reviewer judged relevant,
+so a relevant page they missed counts as a miss for every system; a path that finds
+different pages from the literal ones may lose more that way, and the run cannot tell. That
+is a limit of a fixed label set, noted here before the numbers rather than after. The
+tuning run (`--pair` adds a head-to-head comparison of two systems to the report):
+
+```
+bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --half tuning --db data/k8s-zh.db --vector --vector-query plain --rrf-paths all --pair vector:plain,vector --pair weights+vector@0.5,weights@0.5
+```
+
+Tuning result (full report: [`tuning-vector.md`](eval/k8s-zh/results/tuning-vector.md);
+its 74 rows without the vector path match the earlier tuning reports exactly):
+
+| 50 tuning questions | NDCG@10 | MRR | Hit@1 | Hit@10 | vs weights (W/T/L) | p |
+|---|---|---|---|---|---|---|
+| configured weights (0.5) | 0.622 | 0.694 | 0.60 | 0.90 | – | – |
+| vector path alone, instruction in front | 0.582 | 0.713 | 0.60 | 0.90 | 21/8/21 | 1.00 |
+| vector path alone, plain question | 0.553 | 0.683 | 0.58 | 0.90 | 20/7/23 | 0.76 |
+| `weights+vector` (0.5) | 0.632 | 0.766 | 0.66 | 0.92 | 21/10/19 | 0.87 |
+| fusion of section titles, full text and vector (1) | 0.668 | 0.805 | 0.72 | 0.94 | 27/10/13 | 0.04 |
+| fusion of section titles and full text (1) | 0.588 | 0.705 | 0.56 | 0.92 | 18/10/22 | 0.64 |
+
+- **Rule 1: the instruction stays.** The plain question wins 8 questions and loses 21
+  (p = 0.02).
+- **Rule 2: the path stays off in the shipped weights.** Added with the hand-set weights,
+  it wins 21 questions and loses 19 (p = 0.87). It helps where the literal paths are weak
+  (paraphrases 0.275 to 0.347, symptoms 0.556 to 0.611, terms 0.771 to 0.804) and costs
+  where they are strong (task questions 0.729 to 0.656, identifiers 0.777 to 0.744). One
+  hand-set weight trades the two against each other; whether a searched set of weights can
+  keep the gain without the cost is a question for the weight search.
+- **Rule 3: the vector fusion is section titles, full text and vector at `unit_share` 1,**
+  the best of the 63 settings with the vector path and of all 109 fusion settings tried.
+  It beats the configured weights on 27 questions and loses 13 (p = 0.04), and the fusion
+  of section titles and full text at the same value on 29 against 7 (p < 0.001; from the
+  held-out command below, run first on the tuning half to check it:
+  [`tuning-vector-check.md`](eval/k8s-zh/results/tuning-vector-check.md)). The best of 63
+  settings flatters itself on the half it was picked from; the held-out run settles it.
+- **Alone, the vector path is level with the hand-set weights** (21 wins, 21 losses) and
+  ahead of every literal path alone (the best, section titles at `unit_share` 0.25, scores
+  0.539). On paraphrases it scores 0.340, against 0.266 for section titles alone and 0.219
+  for full text alone (both at 0.5): better, and still its lowest kind. Its first place is
+  never shared, where a literal path often ties.
+
+The held-out run, with the four comparisons of rule 4 as `--pair` rows:
+
+```
+bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --half heldout --db data/k8s-zh.db --unit-share 1 --vector --rrf-paths section,fts,vector --rrf-paths section,fts --pair vector,weights@0.5 --pair weights+vector@0.5,weights@0.5 --pair rrf:section+fts+vector@1,weights@0.5 --pair rrf:section+fts+vector@1,rrf:section+fts@1 --detail
+```
+
 **First round, held-out half (19 questions).** The second round settles two of its open
 points: the weights do beat rank fusion, and combining beats section titles alone. Run
 once, after the choices below were committed, with the bigram query analysis that was configured then (fingerprint
@@ -422,8 +521,8 @@ query
   │                             abbreviation expansion [design]
   ▼
 five parallel paths ──────────► per-file match rates across six dimensions
-  filename · path · section ·   filename, path, section and full text [built];
-  full-text · vector · graph    vector and graph [design]
+  filename · path · section ·   filename, path, section, full text and vector
+  full-text · vector · graph    (local model, opt-in) [built]; graph [design]
   │
   ▼
 four scoring strategies ──────► each strategy scores every file independently,
@@ -453,10 +552,10 @@ explained cannot be tuned.
 
 ## Design constraints
 
-- **Runs with no API key.** The vector path defaults to a local deterministic embedding so the
-  pipeline is exercisable offline; a real embedding model is opt-in. Query analysis defaults
-  to rules and calls a model only when one is configured. Running the tests must never cost
-  money.
+- **Runs with no API key.** The vector path is off by default; turned on, it embeds with a
+  local model on the CPU, pinned to one revision so the vectors can be rebuilt. The tests use
+  a lexical stand-in (`hash`) that needs no model. Query analysis defaults to rules and calls
+  a model only when one is configured. Running the tests must never cost money. **[built]**
 - **SQLite is the only store.** FTS5 for full text, ordinary tables for chunks, sections and
   entities. One file, no services to start.
 - **Chinese and mixed-script text work without a dictionary.** The full-text index uses
@@ -491,14 +590,15 @@ src/bodycraft/
   ingest.py     Markdown walk, markup cleaning, sections, chunking             [built]
   fts.py        full-text lookup for Chinese, English and mixed text           [built]
   query.py      rule-based query analysis; Chinese by jieba or bigram pieces   [built]
-  retrieve.py   filename, path, section and full-text paths                    [built]
-                vector and entity-graph paths, entity tagging                  [design]
+  retrieve.py   the four literal paths, merged with the vector path's rates    [built]
+                entity-graph path, entity tagging                              [design]
+  vector.py     embed chunks once, cosine of each file's best chunk            [built]
   score.py      four strategies and the cross-strategy merge                   [built]
   search.py     the pipeline, hot-reloaded weights, the search log             [built]
-  cli.py        `bodycraft index`, `search`, `labels`, `split`, `eval`         [built]
+  cli.py        commands: index, embed, search, labels, split, eval            [built]
   metrics.py    NDCG, MRR, Hit@K, Precision@K                                  [built]
   labels.py     the label file: parse strictly, fingerprint the confirmed part [built]
-  evaluate.py   the split, single paths, rank fusion, configured weights       [built]
+  evaluate.py   the split, single paths, rank fusion, weights, head-to-head    [built]
   tune.py       grid search, then genetic algorithm                            [design]
   ablate.py     path-off ablations                                             [design]
 eval/k8s-zh/    questions.md (labels), split.json, split-2.json, results/       [built]
@@ -526,7 +626,10 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] A rank-fusion baseline over only the paths that work, chosen on tuning data (section titles and full text)
 - [x] Report that baseline on the held-out half (it replicates: level with the weights, well ahead of four-path fusion)
 - [x] Make tie-breaking independent of Python's string hashing, and list what that changes in the published reports
-- [ ] Vector and entity-graph paths
+- [x] The vector path: a local model, pinned, off by default, with the rules for evaluating it fixed before its first run
+- [x] The vector path on the tuning half (instruction kept; path stays off in the shipped weights; fusion of section titles, full text and vector chosen)
+- [ ] Report the vector path on the held-out half (four comparisons fixed in advance)
+- [ ] Entity-graph path
 - [ ] Grid search, then a genetic algorithm with multi-run variance reporting
 - [ ] Ablation report
 

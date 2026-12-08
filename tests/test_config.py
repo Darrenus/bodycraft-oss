@@ -155,3 +155,17 @@ def test_segmenter_defaults_to_bigram_and_keeps_old_fingerprints():
     explicit["segmenter"] = "spaces"
     with pytest.raises(ValueError, match="segmenter"):
         parse_config(explicit)
+
+
+def test_the_vector_path_is_off_by_default_and_leaves_the_fingerprint_alone():
+    shipped = load_config(SHIPPED)
+    raw = json.loads(SHIPPED.read_text(encoding="utf-8"))
+    assert not shipped.vector and shipped.vector_query == "instruction"
+    off = parse_config({**raw, "vector": False, "vector_query": "plain"})
+    assert off.digest == shipped.digest  # the question form changes nothing while the path is off
+    on = parse_config({**raw, "vector": True})
+    on_plain = parse_config({**raw, "vector": True, "vector_query": "plain"})
+    assert on.vector and len({shipped.digest, on.digest, on_plain.digest}) == 3
+    for bad in ({"vector": 1}, {"vector": "yes"}, {"vector_query": "both"}):
+        with pytest.raises(ValueError):
+            parse_config({**raw, **bad})

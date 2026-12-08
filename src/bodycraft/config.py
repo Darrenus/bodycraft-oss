@@ -11,13 +11,20 @@ data, never code. This module is the only reader of that file.
   digest always describes what was actually used.
 - ``segmenter`` chooses how the query analysis splits Chinese (``query.py``): the
   dictionary-free ``"bigram"`` default, or ``"jieba"`` dictionary words.
+- ``vector`` turns the vector path on (``vector.py``); it is off by default, and needs
+  vectors made by ``bodycraft embed``. ``vector_query`` says how a question is embedded:
+  with the model's retrieval instruction in front (``"instruction"``, the default) or as
+  it is (``"plain"``).
 - ``WeightConfig.digest`` is a short fingerprint of the weights alone. It goes into
   ``search_log.config_digest``, so every logged ranking can be traced back to the
   exact weights that produced it. Key order, whitespace and ``_note`` fields do not
   change it; changing any weight does. A setting added after results were first
   published (today: ``segmenter``) enters the fingerprint only when it differs from its
   default, so a configuration that does not use it keeps the fingerprint already
-  recorded in those results.
+  recorded in those results. The same goes for ``vector``: a configuration with the
+  vector path off has the fingerprint it had before the path existed, and
+  ``vector_query`` enters the fingerprint only when the path is on, the only time it
+  changes a ranking.
 - ``ConfigStore`` re-reads the file when it changes on disk, so a search always uses
   the current weights without a restart. If an edit leaves the file invalid, the
   store keeps serving the last good config and records the error instead of
@@ -37,6 +44,8 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 from .query import SEGMENTERS
 
 DEFAULT_SEGMENTER = "bigram"
+VECTOR_QUERIES = ("instruction", "plain")
+DEFAULT_VECTOR_QUERY = "instruction"
 
 # The six per-file match dimensions. File name and path are one retrieval path but
 # are scored separately, because a hit in the name is far stronger evidence.
@@ -58,6 +67,8 @@ class WeightConfig:
     profiles: Mapping[str, Mapping[str, float]]
     params: Mapping[str, float] = field(default_factory=dict)
     segmenter: str = DEFAULT_SEGMENTER
+    vector: bool = False
+    vector_query: str = DEFAULT_VECTOR_QUERY
 
     @property
     def digest(self) -> str:
@@ -65,6 +76,8 @@ class WeightConfig:
         fingerprinted: Dict[str, Any] = {"profiles": self.profiles, "params": self.params}
         if self.segmenter != DEFAULT_SEGMENTER:
             fingerprinted["segmenter"] = self.segmenter
+        if self.vector:
+            fingerprinted["vector"] = {"query": self.vector_query}
         canonical = json.dumps(fingerprinted, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
@@ -83,7 +96,8 @@ def parse_config(raw: Any) -> WeightConfig:
     """Validate a decoded JSON document and return the weights it describes."""
     if not isinstance(raw, dict):
         raise ValueError("config: top level must be a JSON object")
-    unknown = [key for key in raw if key not in ("profiles", "params", "segmenter") and not key.startswith("_")]
+    known = ("profiles", "params", "segmenter", "vector", "vector_query")
+    unknown = [key for key in raw if key not in known and not key.startswith("_")]
     if unknown:
         raise ValueError(f"config: unknown top-level keys {unknown} (notes must start with '_')")
 
@@ -126,7 +140,16 @@ def parse_config(raw: Any) -> WeightConfig:
     if segmenter not in SEGMENTERS:
         raise ValueError(f"segmenter: {segmenter!r} is not one of {SEGMENTERS}")
 
-    return WeightConfig(profiles=profiles, params=params, segmenter=segmenter)
+    vector = raw.get("vector", False)
+    if not isinstance(vector, bool):
+        raise ValueError(f"vector: expected true or false, got {vector!r}")
+    vector_query = raw.get("vector_query", DEFAULT_VECTOR_QUERY)
+    if vector_query not in VECTOR_QUERIES:
+        raise ValueError(f"vector_query: {vector_query!r} is not one of {VECTOR_QUERIES}")
+
+    return WeightConfig(
+        profiles=profiles, params=params, segmenter=segmenter, vector=vector, vector_query=vector_query
+    )
 
 
 def load_config(path: str | Path) -> WeightConfig:

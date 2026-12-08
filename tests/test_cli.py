@@ -1,9 +1,11 @@
 import io
 import json
 
+import pytest
+
 from bodycraft.cli import main
 
-from conftest import CORPUS
+from conftest import CORPUS, REPO_CONFIG
 
 
 def run(*argv, stdin=""):
@@ -164,3 +166,49 @@ def test_eval_can_fuse_chosen_paths(tmp_path):
     assert code == 0 and "| section+fts |" in out and "Best on this half" not in out
     code, out = run("eval", str(labels), "--split", str(split), "--db", db, "--rrf-paths", "fts")
     assert code == 2 and "at least two" in out
+
+
+def test_embed_then_eval_and_search_with_the_vector_path(tmp_path):
+    pytest.importorskip("numpy")
+    db = str(tmp_path / "index.db")
+    run("index", str(CORPUS), "--db", db)
+    labels, split = tmp_path / "labels.md", tmp_path / "split.json"
+    labels.write_text(LABELS, encoding="utf-8")
+    run("split", str(labels), "--out", str(split), "--seed", "5")
+    base = ("eval", str(labels), "--split", str(split), "--db", db, "--unit-share", "0.5")
+
+    code, out = run(*base, "--vector")
+    assert code == 2 and "no vectors" in out
+    code, out = run("embed", "--db", db, "--model", "hash")
+    assert code == 0 and "embedded" in out and "hash-256" in out
+    code, out = run("embed", "--db", db, "--model", "hash")
+    assert code == 0 and "embedded 0 chunks" in out and "already current" in out
+    code, out = run("embed", "--db", db, "--model", "hash-64")
+    assert code == 1 and "--replace" in out
+
+    pairs = ("--pair", "vector:plain,vector", "--pair", "rrf:section+fts+vector@0.5,weights@0.5")
+    code, out = run(*base, "--vector", "--vector-query", "plain", "--rrf-paths", "section,fts,vector", *pairs)
+    assert code == 0, out
+    assert "- vectors: `hash-256`" in out and "question form instruction (also run: plain)" in out
+    assert "| vector | – |" in out and "| vector:plain | – |" in out and "| weights+vector | 0.5 |" in out
+    assert "| section+fts+vector | 0.5 |" in out
+    assert "## Pairs compared" in out and "| vector:plain | vector |" in out
+    assert "| rrf:section+fts+vector u=0.5 | weights u=0.5 |" in out
+    code, out = run(*base, "--vector", "--pair", "vector:plain,vector")  # plain was not asked for
+    assert code == 2 and "no system 'vector:plain'" in out
+    code, out = run(*base, "--pair", "weights+vector@0.5,weights@0.5")
+    assert code == 2 and "no system 'weights+vector'" in out
+    code, out = run(*base, "--rrf-paths", "section,vector")
+    assert code == 2 and "needs --vector" in out
+    code, out = run(*base, "--vector-query", "plain")
+    assert code == 2 and "needs --vector" in out
+
+    config = tmp_path / "weights.json"
+    raw = json.loads(REPO_CONFIG.read_text(encoding="utf-8"))
+    config.write_text(json.dumps({**raw, "vector": True}), encoding="utf-8")
+    code, out = run("search", "持久卷的访问模式", "--db", db, "--config", str(config), "--no-log")
+    assert code == 0 and " vec  file" in out and "the graph path is not built" in out
+    empty = str(tmp_path / "empty.db")
+    run("index", str(CORPUS), "--db", empty)
+    code, out = run("search", "持久卷", "--db", empty, "--config", str(config), "--no-log")
+    assert code == 2 and "no vectors" in out

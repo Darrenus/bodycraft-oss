@@ -1,12 +1,14 @@
 """Command line: build an index, then search it and see why each file ranked where it did.
 
     bodycraft index CORPUS_DIR --db index.db
+    bodycraft embed --db index.db           # vectors for the vector path (optional dependencies)
     bodycraft search "如何配置 Pod 的资源限制" --db index.db
     bodycraft search --db index.db          # one query per line from stdin, or a prompt
     bodycraft labels eval/k8s-zh/questions.md --db index.db   # check a label file
     bodycraft split eval/k8s-zh/questions.md --out eval/k8s-zh/split.json --seed N
     bodycraft split eval/k8s-zh/questions.md --extend eval/k8s-zh/split.json --out eval/k8s-zh/split-2.json --seed N
     bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split.json --db index.db
+    bodycraft eval ... --vector              # add the vector systems
 
 In the prompt mode the weights file is re-read whenever it changes, so the effect of a
 weight edit shows up on the next query.
@@ -22,15 +24,22 @@ from collections import Counter
 from pathlib import Path
 from typing import List, Optional, Sequence, TextIO
 
-from .config import load_config
+from .config import VECTOR_QUERIES, load_config
 from .evaluate import (
     HALVES,
+    LITERAL_PATHS,
     UNIT_SHARE_GRID,
+    VECTOR_PATHS,
     SplitError,
     check_split,
     extend_split,
+    SYSTEMS,
+    VARIANT_PREFIX,
+    check_pairs,
     evaluate,
+    fusion_name,
     parse_fusions,
+    parse_pairs,
     load_split,
     make_split,
     parse_segmenters,
@@ -47,6 +56,7 @@ from .search import SearchResult, Searcher
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "config" / "strategy_weights.json"
 SHOWN = (("file_name", "name"), ("file_path", "path"), ("section", "sect"), ("fts", "fts"))
+SHOWN_VECTOR = SHOWN + (("vector", "vec"),)
 SNIPPET_CHARS = 70
 
 
@@ -82,16 +92,20 @@ def _print_result(result: SearchResult, searcher: Searcher, top: int, out: TextI
     out.write(f"weights  {result.config_digest}   {len(result.results)} files matched\n\n")
     if not result.results:
         return
-    header = "  #  score  winner    " + "  ".join(f"{label:>4}" for _, label in SHOWN) + "  file\n"
+    shown = SHOWN_VECTOR if result.vector else SHOWN
+    header = "  #  score  winner    " + "  ".join(f"{label:>4}" for _, label in shown) + "  file\n"
     out.write(header)
     for rank, file in enumerate(result.top(top), start=1):
-        cells = "  ".join(f"{file.contributions[dim]:4.2f}" for dim, _ in SHOWN)
+        cells = "  ".join(f"{file.contributions[dim]:4.2f}" for dim, _ in shown)
         out.write(f"{rank:3d}  {file.score:5.2f}  {file.winner:<8}  {cells}  {file.rel_path}\n")
         snippet = _snippet(searcher, file.file_id, [t for t in terms if t in file.matched.get("fts", [])])
         if snippet:
             out.write(f"{'':13}{snippet}\n")
     out.write("\ncolumns are weight × match rate under the winning profile; they add up to the score.\n")
-    out.write("vector and graph paths are not built yet and contribute 0.\n\n")
+    if result.vector:
+        out.write("the graph path is not built yet and contributes 0.\n\n")
+    else:
+        out.write("the vector path is off in this weights file and the graph path is not built; both contribute 0.\n\n")
 
 
 def _result_json(result: SearchResult, top: int) -> dict:
@@ -128,6 +142,38 @@ def _cmd_index(args: argparse.Namespace, out: TextIO) -> int:
     return 0
 
 
+def _cmd_embed(args: argparse.Namespace, out: TextIO) -> int:
+    if not Path(args.db).exists():
+        out.write(f"no index at {args.db}; run `bodycraft index CORPUS_DIR --db {args.db}` first\n")
+        return 2
+    try:
+        from .vector import embed_chunks, make_embedder
+
+        embedder = make_embedder(args.model, args.revision, args.device)
+    except (ImportError, RuntimeError, ValueError) as error:
+        out.write(f"{error}\n")
+        return 2
+
+    def progress(done: int, total: int) -> None:
+        if args.progress:
+            out.write(f"\r{done}/{total} chunks")
+            out.flush()
+
+    with connect(args.db) as conn:
+        try:
+            stats = embed_chunks(conn, embedder, batch_size=args.batch_size, replace=args.replace, progress=progress)
+        except ValueError as error:
+            out.write(f"{error}\n")
+            return 1
+    out.write(
+        ("\n" if args.progress and stats.embedded else "")
+        + f"embedded {stats.embedded} chunks with {stats.embedder} in {stats.seconds:.1f}s"
+        + (f"; {stats.current} were already current" if stats.current else "")
+        + f" -> {args.db}\n"
+    )
+    return 0
+
+
 def _cmd_search(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
     if not Path(args.db).exists():
         out.write(f"no index at {args.db}; run `bodycraft index CORPUS_DIR --db {args.db}` first\n")
@@ -139,7 +185,10 @@ def _cmd_search(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
     with Searcher(args.db, args.config) as searcher:
 
         def run(query: str) -> None:
-            result = searcher.search(query, log=not args.no_log)
+            try:
+                result = searcher.search(query, log=not args.no_log)
+            except (ImportError, RuntimeError) as error:  # no vectors, or no model to embed with
+                raise _Stop(str(error)) from error
             if searcher.config_store.last_error is not None:
                 out.write(
                     f"warning: weights file is invalid, still using {result.config_digest}: "
@@ -150,20 +199,28 @@ def _cmd_search(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
             else:
                 _print_result(result, searcher, args.top, out)
 
-        if args.query:
-            run(args.query)
-            return 0
-        interactive = stdin.isatty()
-        while True:
-            if interactive:
-                out.write("query> ")
-                out.flush()
-            line = stdin.readline()
-            if not line:
-                break
-            if line.strip():
-                run(line.strip())
+        try:
+            if args.query:
+                run(args.query)
+                return 0
+            interactive = stdin.isatty()
+            while True:
+                if interactive:
+                    out.write("query> ")
+                    out.flush()
+                line = stdin.readline()
+                if not line:
+                    break
+                if line.strip():
+                    run(line.strip())
+        except _Stop as stop:
+            out.write(f"{stop}\n")
+            return 2
     return 0
+
+
+class _Stop(Exception):
+    """A search cannot run at all, e.g. the vector path is on and the index has no vectors."""
 
 
 def _cmd_labels(args: argparse.Namespace, out: TextIO) -> int:
@@ -270,7 +327,17 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
     try:
         shares = parse_unit_shares(args.unit_share, config.params["unit_share"])
         segmenters = parse_segmenters(args.segmenter, config.segmenter)
-        fusions = parse_fusions(args.rrf_paths)
+        fusions = parse_fusions(args.rrf_paths, VECTOR_PATHS if args.vector else LITERAL_PATHS)
+        forms = [config.vector_query] + [f.strip() for f in (args.vector_query or "").split(",") if f.strip()]
+        unknown = [form for form in forms if form not in VECTOR_QUERIES]
+        if unknown:
+            raise ValueError(f"unknown --vector-query {unknown}; use {VECTOR_QUERIES}")
+        if args.vector_query and not args.vector:
+            raise ValueError("--vector-query needs --vector")
+        pairs = parse_pairs(args.pair)
+        systems = (SYSTEMS if args.vector else LITERAL_PATHS + ("rrf", "weights")) + tuple(map(fusion_name, fusions))
+        systems += tuple(VARIANT_PREFIX + form for form in list(dict.fromkeys(forms))[1:] if args.vector)
+        check_pairs(pairs, systems, shares)
     except ValueError as error:
         out.write(f"{error}\n")
         return 2
@@ -294,11 +361,22 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
         subset = f"only the questions added after `{split.extends['file']}`; the rest of this half is left out"
     covered = split_ids(split)
     outside = [q for q in confirmed(questions) if q.qid not in covered]
+    vector_note = ""
     with connect(args.db) as conn:
         n_files = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
         try:
-            runs = evaluate(conn, half, config, shares, segmenters, fusions)
-        except RuntimeError as error:  # an optional dependency is missing
+            vectors = None
+            if args.vector:
+                from .vector import VECTOR_TOP_K, VectorSearch
+
+                vectors = VectorSearch.load(conn)
+                forms = list(dict.fromkeys(forms))
+                vector_note = (
+                    f"`{vectors.embedder.name}`, {len(vectors.index.matrix)} chunks, top {VECTOR_TOP_K} files per question; "
+                    f"question form {forms[0]}" + (f" (also run: {', '.join(forms[1:])})" if forms[1:] else "")
+                )
+            runs = evaluate(conn, half, config, shares, segmenters, fusions, vectors, forms if args.vector else None)
+        except (ImportError, RuntimeError) as error:  # an optional dependency, or the vectors, are missing
             out.write(f"{error}\n")
             return 2
     sources = {
@@ -309,8 +387,11 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
         "files": str(n_files),
         "outside": str(len(outside)) if outside else "",
         "subset": subset,
+        "vectors": vector_note,
     }
-    out.write(render_report(runs, half, half=args.half, split=split, config=config, sources=sources, detail=args.detail))
+    out.write(
+        render_report(runs, half, half=args.half, split=split, config=config, sources=sources, detail=args.detail, pairs=pairs)
+    )
     return 0
 
 
@@ -322,6 +403,19 @@ def build_parser() -> argparse.ArgumentParser:
     index.add_argument("corpus", help="corpus root folder")
     index.add_argument("--db", default="index.db", help="index file (default: index.db)")
     index.add_argument("--max-chunk-chars", type=int, default=DEFAULT_MAX_CHUNK_CHARS)
+
+    embed = sub.add_parser("embed", help="embed every chunk for the vector path (needs the optional dependencies)")
+    embed.add_argument("--db", default="index.db", help="index file (default: index.db)")
+    embed.add_argument(
+        "--model",
+        default="BAAI/bge-small-zh-v1.5",
+        help="sentence-transformers model, or `hash` for a lexical stand-in that needs no model (default: %(default)s)",
+    )
+    embed.add_argument("--revision", help="model revision to pin; the default model has one built in")
+    embed.add_argument("--device", default="cpu", help="cpu (default, reproducible) or e.g. mps")
+    embed.add_argument("--batch-size", type=int, default=64)
+    embed.add_argument("--replace", action="store_true", help="replace vectors made by another embedder")
+    embed.add_argument("--progress", action="store_true", help="show progress")
 
     search = sub.add_parser("search", help="search the index; no query reads queries from stdin")
     search.add_argument("query", nargs="?", help="the question; omit for one query per input line")
@@ -379,6 +473,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="score only the questions this split added to the split it extends",
     )
+    ev.add_argument("--vector", action="store_true", help="add the vector systems; needs `bodycraft embed` first")
+    ev.add_argument(
+        "--vector-query",
+        metavar="FORMS",
+        help="other question forms to run the vector path with (instruction, plain); the configured one is always run",
+    )
+    ev.add_argument(
+        "--pair",
+        action="append",
+        default=[],
+        metavar="FIRST,SECOND",
+        help="also compare two systems head to head, e.g. vector:plain,vector or rrf:section+fts@1,weights@0.5 (repeatable)",
+    )
     ev.add_argument("--detail", action="store_true", help="add the rank of the first relevant page per question")
     return parser
 
@@ -387,6 +494,8 @@ def main(argv: Optional[List[str]] = None, out: TextIO = sys.stdout, stdin: Text
     args = build_parser().parse_args(argv)
     if args.command == "index":
         return _cmd_index(args, out)
+    if args.command == "embed":
+        return _cmd_embed(args, out)
     if args.command == "labels":
         return _cmd_labels(args, out)
     if args.command == "split":

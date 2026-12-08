@@ -33,8 +33,11 @@ every rate.
 Name, path and section matching ignore case for every alphabet; full-text matching
 ignores case for ASCII letters, which is what SQLite's trigram tokenizer and LIKE do.
 
-The vector and graph paths are designed but not built. Their dimensions are reported
-as 0.0, so the scorer always sees all six.
+**The vector path** (``vector.py``) is computed elsewhere, from the question rather than
+its terms, and handed in as ``vector_rates``: a rate per file for the files it hit. Those
+files join the candidates even when no literal path found them, which is the point of
+the path. The graph path is designed but not built. A dimension without a path is
+reported as 0.0, so the scorer always sees all six.
 """
 
 from __future__ import annotations
@@ -127,16 +130,18 @@ def retrieve(
     terms: Sequence[str],
     pieces: Optional[Mapping[str, Sequence[str]]] = None,
     unit_share: float = PARAMS["unit_share"][2],
+    vector_rates: Optional[Mapping[int, float]] = None,
 ) -> Tuple[Dict[str, float], List[FileMatch]]:
-    """Run the literal paths for ``terms``.
+    """Run the literal paths for ``terms``, and add the vector path's rates if given.
 
     ``pieces`` maps a phrase to the terms that are pieces of it (``AnalyzedQuery.pieces``).
     ``unit_share`` blends whole-file and best-unit rates; see the module docstring.
+    ``vector_rates`` maps file ids to the vector path's rates (``vector.py``).
     Returns the weight given to each term and one ``FileMatch`` per file that at least
     one path hit, ordered by path.
     """
     terms = [t for t in dict.fromkeys(t.strip() for t in terms) if t]
-    if not terms:
+    if not terms and not vector_rates:
         return {}, []
 
     files = conn.execute("SELECT file_id, rel_path, file_name FROM files").fetchall()
@@ -159,8 +164,11 @@ def retrieve(
 
     weights = term_weights(terms, document_frequency, len(files), pieces)
     total = sum(weights.values())
-    if total == 0.0:
+    if total == 0.0 and not vector_rates:
         return weights, []
+    if total == 0.0:  # no term found anywhere: only the vector path has anything to say
+        found_in = {dim: {} for dim in LITERAL_PATHS}
+        section_hits, chunk_hits, terms, total = {}, {}, [], 1.0
 
     whole_file: Dict[str, Dict[int, float]] = {dim: defaultdict(float) for dim in LITERAL_PATHS}
     for dim in LITERAL_PATHS:
@@ -171,6 +179,7 @@ def retrieve(
     rates: Dict[str, Dict[int, float]] = {
         "file_name": whole_file["file_name"],
         "file_path": whole_file["file_path"],
+        "vector": dict(vector_rates or {}),
     }
     for dim, hits in (("section", section_hits), ("fts", chunk_hits)):
         best = _best_unit(hits, weights, total)
@@ -183,11 +192,12 @@ def retrieve(
     for file_id, rel_path, _ in files:
         file_rates = {dim: 0.0 for dim in DIMENSIONS}
         matched: Dict[str, List[str]] = {}
-        for dim in LITERAL_PATHS:
+        for dim in LITERAL_PATHS + ("vector",):
             rate = rates[dim].get(file_id, 0.0)
             if rate > 0.0:
                 file_rates[dim] = min(rate, 1.0)  # guard against float drift past 1
-                matched[dim] = [t for t in terms if file_id in found_in[dim][t]]
+                # the vector path matches the question as a whole, not its terms
+                matched[dim] = [t for t in terms if file_id in found_in[dim][t]] if dim in found_in else []
         if matched:
             matches.append(FileMatch(file_id, rel_path, file_rates, matched))
     matches.sort(key=lambda m: m.rel_path)

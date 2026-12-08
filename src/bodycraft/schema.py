@@ -1,8 +1,8 @@
 """SQLite schema for the corpus index.
 
 One file holds everything: chunk text and its FTS5 mirror, the section index, the
-entity tables that back the graph path, and the search log that later becomes the
-evaluation set.
+chunk vectors of the vector path, the entity tables that back the graph path, and the
+search log that later becomes the evaluation set.
 
 Full text uses SQLite's ``trigram`` tokenizer (SQLite 3.34 or later) so that Chinese
 and mixed-script text can be searched by substring; see ``fts.py`` for why and for
@@ -76,6 +76,20 @@ CREATE TABLE IF NOT EXISTS section_index (
 );
 CREATE INDEX IF NOT EXISTS idx_sections_file ON section_index(file_id);
 CREATE INDEX IF NOT EXISTS idx_sections_title ON section_index(section_title);
+
+-- Dense vectors of chunks for the vector path, written by `bodycraft embed` (vector.py).
+-- text_digest fingerprints the text that was embedded, so a vector whose chunk has
+-- changed is seen to be stale; deleting a chunk deletes its vector.
+CREATE TABLE IF NOT EXISTS chunk_vectors (
+    chunk_id    INTEGER PRIMARY KEY REFERENCES file_chunks(chunk_id) ON DELETE CASCADE,
+    text_digest TEXT NOT NULL,
+    vector      BLOB NOT NULL       -- float32, little-endian, unit length
+);
+-- Which embedder made those vectors, and how; vectors of two embedders never mix.
+CREATE TABLE IF NOT EXISTS vector_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 
 -- Entities, and the two tables that make the graph path possible.
 CREATE TABLE IF NOT EXISTS entities (
