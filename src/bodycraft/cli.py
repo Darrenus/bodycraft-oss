@@ -30,6 +30,7 @@ from .evaluate import (
     check_split,
     extend_split,
     evaluate,
+    parse_fusions,
     load_split,
     make_split,
     parse_segmenters,
@@ -269,6 +270,7 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
     try:
         shares = parse_unit_shares(args.unit_share, config.params["unit_share"])
         segmenters = parse_segmenters(args.segmenter, config.segmenter)
+        fusions = parse_fusions(args.rrf_paths)
     except ValueError as error:
         out.write(f"{error}\n")
         return 2
@@ -295,7 +297,7 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
     with connect(args.db) as conn:
         n_files = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
         try:
-            runs = evaluate(conn, half, config, shares, segmenters)
+            runs = evaluate(conn, half, config, shares, segmenters, fusions)
         except RuntimeError as error:  # an optional dependency is missing
             out.write(f"{error}\n")
             return 2
@@ -364,6 +366,13 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument(
         "--segmenter",
         help="comma-separated query segmenters to compare (bigram, jieba); the configured one is always included",
+    )
+    ev.add_argument(
+        "--rrf-paths",
+        action="append",
+        default=[],
+        metavar="PATHS",
+        help="also run rank fusion over only these paths, e.g. section,fts; `all` runs every subset (repeatable)",
     )
     ev.add_argument(
         "--only-new",

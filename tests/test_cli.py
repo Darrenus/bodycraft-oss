@@ -149,3 +149,18 @@ def test_eval_can_compare_segmenters(tmp_path):
     assert "compared: jieba, bigram" in out and "| segmenter |" in out  # the configured one comes first
     assert "| weights | 0.5 | bigram |" in out and "weights (bigram)" in out
     assert "## Segmenters compared" in out and "bigram vs jieba (W/T/L)" in out
+
+
+def test_eval_can_fuse_chosen_paths(tmp_path):
+    db = str(tmp_path / "index.db")
+    run("index", str(CORPUS), "--db", db)
+    labels, split = tmp_path / "labels.md", tmp_path / "split.json"
+    labels.write_text(LABELS, encoding="utf-8")
+    run("split", str(labels), "--out", str(split), "--seed", "5")
+    code, out = run("eval", str(labels), "--split", str(split), "--db", db, "--unit-share", "0.5", "--rrf-paths", "all")
+    assert code == 0 and "## Rank fusion over chosen paths" in out and "| section+fts | 0.5 |" in out
+    assert "Best on this half:" in out and "| rrf:" not in out  # kept out of the main table
+    code, out = run("eval", str(labels), "--split", str(split), "--db", db, "--half", "heldout", "--rrf-paths", "section,fts")
+    assert code == 0 and "| section+fts |" in out and "Best on this half" not in out
+    code, out = run("eval", str(labels), "--split", str(split), "--db", db, "--rrf-paths", "fts")
+    assert code == 2 and "at least two" in out

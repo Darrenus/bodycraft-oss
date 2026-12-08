@@ -9,8 +9,11 @@ from bodycraft.evaluate import (
     best_share,
     check_split,
     evaluate,
+    ALL_FUSIONS,
+    best_fusion,
     extend_split,
     first_relevant,
+    parse_fusions,
     load_split,
     make_split,
     parse_unit_shares,
@@ -233,3 +236,25 @@ def test_sign_test_matches_the_published_values():
     assert sign_test_p(2, 10) == pytest.approx(0.0386, abs=1e-4)  # README: 0.04
     assert sign_test_p(5, 13) == sign_test_p(13, 5) == pytest.approx(0.0963, abs=1e-4)
     assert sign_test_p(0, 19) < 0.001
+
+
+def test_fusion_subsets_and_their_names():
+    assert len(ALL_FUSIONS) == 10  # 6 pairs and 4 triples; all four is plain rrf
+    assert ("section", "fts") in ALL_FUSIONS and ("file_name", "file_path", "section", "fts") not in ALL_FUSIONS
+    assert parse_fusions(["fts,section"]) == [("section", "fts")]  # put in path order
+    assert parse_fusions(["all", "section,fts"]) == list(ALL_FUSIONS)
+    for bad, message in ((["fts"], "at least two"), (["fts,vector"], "unknown path"), (["file_name,file_path,section,fts"], "plain rrf")):
+        with pytest.raises(ValueError, match=message):
+            parse_fusions(bad)
+
+
+def test_fusion_over_a_subset_runs_alongside_the_systems(indexed):
+    config = replace(load_config(REPO_CONFIG), segmenter="bigram")
+    qs = [question("q1", gains={"concepts/storage/持久卷.md": 2.0}, text="持久卷的访问模式")]
+    runs = evaluate(indexed, qs, config, unit_shares=(0.0, 0.5), fusions=[("section", "fts"), ("file_name", "file_path")])
+    names = [(r.system, r.unit_share) for r in runs]
+    assert ("rrf:section+fts", 0.0) in names and ("rrf:section+fts", 0.5) in names
+    assert ("rrf:file_name+file_path", None) in names  # neither path depends on unit_share
+    assert names.index(("rrf", 0.5)) < names.index(("rrf:file_name+file_path", None)) < names.index(("weights", 0.0))
+    best = best_fusion(runs, ["q1"], "bigram")
+    assert best is not None and best.system.startswith("rrf:")

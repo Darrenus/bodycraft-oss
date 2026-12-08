@@ -27,6 +27,9 @@ score those settings.
   file scores the sum over paths of ``1 / (60 + rank)``.
 - ``weights``: the configured profiles and max-merge from ``score.py``, which is what
   ``bodycraft search`` ranks by.
+- ``rrf:<paths>``, on request: rank fusion over a subset of the paths, e.g.
+  ``rrf:section+fts``. Plain ``rrf`` gives every path an equal vote, including paths that
+  alone almost never find a relevant page; a subset shows whether that is what costs it.
 
 ``section``, ``fts``, ``rrf`` and ``weights`` depend on ``unit_share`` and are run at
 every value asked for. ``file_name`` and ``file_path`` do not, and are run once. Every
@@ -64,6 +67,13 @@ CUTOFF = 10
 UNIT_SHARE_GRID = (0.0, 0.25, 0.5, 0.75, 1.0)
 SHARE_FREE = ("file_name", "file_path")  # paths whose rates do not depend on unit_share
 SYSTEMS = LITERAL_PATHS + ("rrf", "weights")
+FUSION_PREFIX = "rrf:"
+# every subset of two or more paths short of all four, which is plain ``rrf``
+ALL_FUSIONS: Tuple[Tuple[str, ...], ...] = tuple(
+    tuple(p for n, p in enumerate(LITERAL_PATHS) if mask >> n & 1)
+    for mask in range(1, 2 ** len(LITERAL_PATHS) - 1)
+    if bin(mask).count("1") >= 2
+)
 HALVES = ("tuning", "heldout")
 METRICS = ("ndcg@10", "mrr", "hit@1", "hit@10", "p@10")
 
@@ -289,13 +299,15 @@ def evaluate(
     config: WeightConfig,
     unit_shares: Sequence[float] = UNIT_SHARE_GRID,
     segmenters: Optional[Sequence[str]] = None,
+    fusions: Sequence[Sequence[str]] = (),
 ) -> List[SystemRun]:
     """Every system on every question, ordered by system, ``unit_share`` and segmenter.
 
-    ``segmenters`` defaults to the configured one. Searches are not logged: an
-    evaluation is not usage.
+    ``segmenters`` defaults to the configured one. ``fusions`` adds rank fusion over each
+    given subset of paths. Searches are not logged: an evaluation is not usage.
     """
     segmenters = list(segmenters or [config.segmenter])
+    fusions = [tuple(subset) for subset in fusions]
     runs: Dict[Tuple[str, Optional[float], str], SystemRun] = {}
 
     def record(system: str, share: Optional[float], seg: str, q: LabelledQuestion, ranking: Ranking) -> None:
@@ -318,12 +330,58 @@ def evaluate(
                     elif i == 0:
                         record(dim, None, seg, q, by_path[dim])
                 record("rrf", share, seg, q, rrf(by_path.values()))
+                for subset in fusions:
+                    free = all(dim in SHARE_FREE for dim in subset)
+                    if not free or i == 0:
+                        record(fusion_name(subset), None if free else share, seg, q, rrf(by_path[d] for d in subset))
                 record("weights", share, seg, q, [(f.rel_path, f.score) for f in score_files(matches, config)])
 
     order = {system: n for n, system in enumerate(SYSTEMS)}
-    return sorted(
-        runs.values(),
-        key=lambda r: (order[r.system], -1.0 if r.unit_share is None else r.unit_share, segmenters.index(r.segmenter)),
+
+    def rank(r: SystemRun) -> Tuple[float, str, float, int]:
+        place = order["rrf"] + 0.5 if r.system.startswith(FUSION_PREFIX) else order[r.system]
+        return (place, r.system, -1.0 if r.unit_share is None else r.unit_share, segmenters.index(r.segmenter))
+
+    return sorted(runs.values(), key=rank)
+
+
+def fusion_name(paths: Sequence[str]) -> str:
+    return FUSION_PREFIX + "+".join(paths)
+
+
+def parse_fusions(specs: Sequence[str]) -> List[Tuple[str, ...]]:
+    """``["all"]`` -> every subset; ``["section,fts"]`` -> that subset, in path order."""
+    chosen: List[Tuple[str, ...]] = []
+    for spec in specs:
+        if spec.strip() == "all":
+            chosen.extend(ALL_FUSIONS)
+            continue
+        names = [part.strip() for part in spec.split(",") if part.strip()]
+        unknown = [name for name in names if name not in LITERAL_PATHS]
+        if unknown:
+            raise ValueError(f"unknown path {unknown} in --rrf-paths; use {LITERAL_PATHS}")
+        subset = tuple(p for p in LITERAL_PATHS if p in names)
+        if len(subset) < 2:
+            raise ValueError(f"--rrf-paths {spec!r}: fusion needs at least two paths")
+        if len(subset) == len(LITERAL_PATHS):
+            raise ValueError("--rrf-paths: all four paths is plain rrf, which always runs")
+        chosen.append(subset)
+    return list(dict.fromkeys(chosen))
+
+
+def best_fusion(runs: Iterable[SystemRun], qids: Iterable[str], segmenter: str) -> Optional[SystemRun]:
+    """The fusion run with the highest mean NDCG@10; ties go to fewer paths, then the lower unit_share."""
+    qids = list(qids)
+    candidates = [r for r in runs if r.system.startswith(FUSION_PREFIX) and r.segmenter == segmenter]
+    if not candidates:
+        return None
+    return max(
+        candidates,
+        key=lambda r: (
+            round(r.mean(qids)["ndcg@10"], 9),
+            -r.system.count("+"),
+            -(r.unit_share if r.unit_share is not None else -1.0),
+        ),
     )
 
 
@@ -411,6 +469,8 @@ def render_report(
 ) -> str:
     """A Markdown report of ``runs`` on the questions of ``half``."""
     configured = config.params["unit_share"]
+    fused = [r for r in runs if r.system.startswith(FUSION_PREFIX) and r.segmenter == config.segmenter]
+    runs = [r for r in runs if not r.system.startswith(FUSION_PREFIX)]
     segmenters = list(dict.fromkeys(r.segmenter for r in runs))
     compared = len(segmenters) > 1
 
@@ -464,6 +524,34 @@ def render_report(
             + f"{m['ndcg@10']:.3f} | {m['mrr']:.3f} | {m['hit@1']:.3f} "
             f"| {m['hit@10']:.3f} | {m['p@10']:.3f} | {tied}/{len(qids)} | {wtl} | {p_cell} |"
         )
+
+    if fused:
+        lines += [
+            "",
+            "## Rank fusion over chosen paths",
+            "",
+            f"Each row fuses only the paths it names (segmenter {config.segmenter}); W/T/L and p compare it with "
+            "the configured weights, as above.",
+            "",
+            "| paths | unit_share | NDCG@10 | MRR | Hit@1 | Hit@10 | P@10 | W/T/L | p |",
+            "|---|---|---|---|---|---|---|---|---|",
+        ]
+        for run in fused:
+            m = run.mean(qids)
+            w, t, l = wins_ties_losses(run, reference, qids)
+            share = "–" if run.unit_share is None else f"{run.unit_share:g}"
+            lines.append(
+                f"| {run.system[len(FUSION_PREFIX):]} | {share} | {m['ndcg@10']:.3f} | {m['mrr']:.3f} | {m['hit@1']:.3f} "
+                f"| {m['hit@10']:.3f} | {m['p@10']:.3f} | {w}/{t}/{l} | {_p(sign_test_p(w, l))} |"
+            )
+        if half == "tuning":
+            best = best_fusion(fused, qids, config.segmenter)
+            share = "–" if best.unit_share is None else f"{best.unit_share:g}"
+            lines += [
+                "",
+                f"Best on this half: {best.system[len(FUSION_PREFIX):]} at unit_share {share} "
+                "(highest mean NDCG@10; a tie goes to fewer paths, then the lower unit_share).",
+            ]
 
     at_configured = [r for r in runs if r.unit_share in (None, configured)]
     if compared:

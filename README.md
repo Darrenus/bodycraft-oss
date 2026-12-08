@@ -197,6 +197,33 @@ be below about 0.008 to count after a Bonferroni correction.
   tuning the paraphrases scored 0.28. The literal paths' weakness is real but smaller and
   more variable than the first round's four questions per kind suggested.
 
+**Next: rank fusion over only the paths that work.** The plausible reading above can be
+tested. These rules were written before the run:
+
+1. On the 50 tuning questions, rank fusion runs over every subset of two or three of the
+   four paths, at every `unit_share` (`bodycraft eval ... --rrf-paths all`). The subset and
+   value with the highest mean NDCG@10 become the baseline; a tie goes to fewer paths, then
+   the lower value.
+2. Then one held-out run: the configured weights against that fusion, on the 49 held-out
+   questions. Those 49 have been reported on once already, and the idea for this baseline
+   came from that report (the tuning half points the same way: there the weights beat full
+   fusion 27 to 13). So it is a second look at the same questions, not a fresh test, and is
+   reported as one.
+
+Tuning result (full report:
+[`tuning-fusion.md`](eval/k8s-zh/results/tuning-fusion.md)): of the 46 settings tried, the
+best is section titles plus full text at `unit_share` 1, with NDCG@10 0.588, against 0.510
+for fusion of all four paths at the same value and 0.622 for the configured weights. The
+weights beat it on 22 questions and lose to it on 18 (p = 0.64). So on tuning data,
+leaving out file name and path closes most of the gap, and adding either back lowers the
+score (0.575 with file name, 0.532 with path). The best of 46 settings flatters itself on
+the half it was picked from. The held-out run settles it, comparing the configured
+weights with `section+fts` at `unit_share` 1:
+
+```
+bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --half heldout --db data/k8s-zh.db --unit-share 1 --rrf-paths section,fts
+```
+
 **First round, held-out half (19 questions).** The second round settles two of its open
 points: the weights do beat rank fusion, and combining beats section titles alone. Run
 once, after the choices below were committed, with the bigram query analysis that was configured then (fingerprint
@@ -456,7 +483,8 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] Extendable splits, and a second batch of 60 questions drafted for randomly drawn pages
 - [x] Review batch 2, extend the split, re-run the tuning comparisons on 50 questions (nothing changes)
 - [x] Report on the 49 held-out questions, and on the 30 of them no result had been seen for (weights beat rank fusion; segmenters level)
-- [ ] A rank-fusion baseline over only the paths that work, chosen on tuning data
+- [x] A rank-fusion baseline over only the paths that work, chosen on tuning data (section titles and full text)
+- [ ] Report that baseline on the held-out half
 - [ ] Vector and entity-graph paths
 - [ ] Grid search, then a genetic algorithm with multi-run variance reporting
 - [ ] Ablation report
