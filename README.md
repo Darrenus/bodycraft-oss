@@ -12,9 +12,10 @@ of intuition.
 > merge and an evaluation harness run end to end on a real corpus, from the command line.
 > The vector path is evaluated and off by default: it clearly improves rank fusion, and is
 > ahead of the hand-set weights without enough evidence to switch it on. The weight search
-> is built and run on the tuning half: on 50 questions its gain does not survive
-> cross-validation, so the hand-set weights stay; its held-out run is next, then ablation
-> and the entity-graph path. Every claim below is labelled either
+> is built and run: on 50 tuning questions its gain does not survive cross-validation, so
+> the hand-set weights stay; on the held-out half the searched weights beat the configured
+> ones only together with the vector path, and do not clearly beat rank fusion. Ablation
+> and the entity-graph path are next. Every claim below is labelled either
 > **[design]** — intended behaviour, not yet built — or **[built]** — implemented and
 > covered by tests. Relevance numbers come from a question set over a public corpus, 39
 > questions in the first round and 99 in the second: settings are chosen on one half, and
@@ -132,7 +133,8 @@ The plan, following the approach credited above:
    genetic algorithm over the continuous space, run several times with different seeds — the
    spread across runs is what says whether a result is a finding or noise. Weights are tuned
    on one set of queries and reported on another. On the 50 tuning questions, the gain the
-   search finds does not survive cross-validation (see [Evaluation](#evaluation)).
+   search finds does not survive cross-validation; on the held-out half, the searched
+   weights do not clearly beat rank fusion (see [Evaluation](#evaluation)).
 
 5. **Ablate.** **[design]** Switch each path off and measure the loss. A path that costs
    complexity and returns nothing should be deleted, not defended.
@@ -480,9 +482,9 @@ scored on the questions it was picked on; "out of fold" is rule 1's estimate.
 - **The seeds agree on the score, not on the weights.** The five runs of each search end
   within 0.004 (literal) and 0.006 (with vector) of each other, but their weights do not:
   the file path's weight in the `balanced` profile, for one, runs from 0.06 to 2.07 across
-  the vector search's seeds and from 0.09 to 2.05 across the literal search's. Many different weightings score about
-  the same, so 50 questions do not pin the weights down, and no single searched weight
-  should be read as a finding. Two things do repeat across seeds: `unit_share` 0.75 in all
+  the vector search's seeds and from 0.09 to 2.05 across the literal search's. Many
+  different weightings score about the same, so 50 questions do not pin the weights down,
+  and no single searched weight should be read as a finding. Two things do repeat across seeds: `unit_share` 0.75 in all
   five literal runs, and a small weight on the vector path (at most 1.02 of 6 in any
   profile of any run; the hand-set `semantic` profile gives it 2.5).
 - **Against the bars, level.** Out of fold, the vector search is level with the
@@ -490,15 +492,62 @@ scored on the questions it was picked on; "out of fold" is rule 1's estimate.
   wins to 18). On this set, rank fusion over the right paths does as well as twenty
   searched weights, without any tuning.
 
-The held-out run goes ahead as rule 4 fixed it; it decides nothing, and reports how the
-searched weights do on questions no search has seen. The same command, run first on the
-tuning half to check it ([`tuning-search-check.md`](eval/k8s-zh/results/tuning-search-check.md)),
+The held-out run follows rule 4; it decides nothing, and reports how the searched weights
+do on questions no search has seen. The same command, run first on the tuning half to
+check it ([`tuning-search-check.md`](eval/k8s-zh/results/tuning-search-check.md)),
 gives back each searched file's in-sample score exactly, so `bodycraft eval` scores the
 written files as the search did:
 
 ```
 bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --half heldout --db data/k8s-zh.db --unit-share 1 --vector --rrf-paths section,fts,vector --rrf-paths section,fts --weights searched-vector=eval/k8s-zh/search/vector-best.json --weights searched-literal=eval/k8s-zh/search/literal-best.json --weights vector-seed1=eval/k8s-zh/search/vector-seed1.json --weights vector-seed2=eval/k8s-zh/search/vector-seed2.json --weights vector-seed3=eval/k8s-zh/search/vector-seed3.json --weights vector-seed4=eval/k8s-zh/search/vector-seed4.json --weights vector-seed5=eval/k8s-zh/search/vector-seed5.json --weights literal-seed1=eval/k8s-zh/search/literal-seed1.json --weights literal-seed2=eval/k8s-zh/search/literal-seed2.json --weights literal-seed3=eval/k8s-zh/search/literal-seed3.json --weights literal-seed4=eval/k8s-zh/search/literal-seed4.json --weights literal-seed5=eval/k8s-zh/search/literal-seed5.json --pair weights:searched-vector,rrf:section+fts+vector@1 --pair weights:searched-vector,weights@0.5 --pair weights:searched-literal,rrf:section+fts@1 --pair weights:searched-literal,weights@0.5 --detail
 ```
+
+Held-out result, run once after the rules, the tuning result and this command were
+committed (commit `7c9b234`; full report:
+[`heldout-search.md`](eval/k8s-zh/results/heldout-search.md); its 74 rows shared with
+`heldout-vector.md` match exactly). This is the fourth report on these 49 questions, and
+the first with searched weights.
+
+| 49 held-out questions | NDCG@10 | MRR | Hit@1 | Hit@10 | tuning: in sample | tuning: out of fold |
+|---|---|---|---|---|---|---|
+| configured weights (0.5) | 0.606 | 0.688 | 0.57 | 0.90 | 0.622 | – |
+| `weights+vector`, hand-set weights with the vector path on (0.5) | 0.657 | 0.746 | 0.67 | 0.92 | 0.632 | – |
+| searched weights, literal paths | 0.618 | 0.709 | 0.61 | 0.90 | 0.668 | 0.629 |
+| searched weights, literal and vector paths | 0.676 | 0.739 | 0.63 | 0.94 | 0.724 | 0.656 |
+| fusion of section titles and full text (1) | 0.585 | 0.681 | 0.57 | 0.88 | 0.588 | – |
+| fusion of section titles, full text and vector (1) | 0.654 | 0.769 | 0.69 | 0.96 | 0.668 | – |
+
+| the four comparisons fixed in advance | NDCG@10 | W/T/L | p | below 0.0125 |
+|---|---|---|---|---|
+| searched vector weights vs fusion of section titles, full text and vector (1) | 0.676 vs 0.654 | 26/7/16 | 0.16 | no |
+| searched vector weights vs configured weights (0.5) | 0.676 vs 0.606 | 27/13/9 | 0.004 | **yes** |
+| searched literal weights vs fusion of section titles and full text (1) | 0.618 vs 0.585 | 27/9/13 | 0.04 | no |
+| searched literal weights vs configured weights (0.5) | 0.618 vs 0.606 | 16/19/14 | 0.86 | no |
+
+- **The one comparison that counts mixes two changes.** The searched vector weights beat
+  the configured weights on 27 questions and lose 9 (p = 0.004, the only one of the four
+  below 0.0125). But the configured weights keep the vector path off, and the searched ones
+  turn it on as well as retuning every weight. In the same run, the hand-set weights with
+  the path on (`weights+vector`) already score 0.657, so of the 0.070 gap, 0.051 comes
+  without any search and 0.019 is left for it. No comparison between the searched weights
+  and `weights+vector` was fixed in advance, so none is tested here. Rule 2 was decided on
+  the tuning half and stands: the shipped weights are unchanged.
+- **Against parameter-free rank fusion, still not shown.** The searched vector weights are
+  0.022 ahead of the fusion of section titles, full text and vector (26 wins to 16, p =
+  0.16); out of fold on tuning they were level. The searched literal weights are 0.033
+  ahead of the literal fusion (27 to 13, p = 0.04): suggestive, not past the corrected
+  threshold. On this set, twenty searched weights have not yet shown that they beat rank
+  fusion over the right paths.
+- **Searching the literal weights bought nothing.** 0.618 against the configured 0.606,
+  16 wins to 14 (p = 0.86), close to what cross-validation predicted on tuning (0.629
+  against 0.622, 17 to 15). The out-of-fold estimate was the honest number; the in-sample
+  0.668 was not.
+- **The seeds score alike here too.** Each seed's best weights, run as descriptions: literal
+  0.618 to 0.624, with vector 0.659 to 0.679 (each of the five vector runs ahead of the
+  configured weights by 26 to 29 wins against 9 to 11 losses). Weights that differ widely
+  score about the same on unseen questions as well, which fits the tuning reading: the
+  score surface is flat, and 50 questions do not pin the weights down. Which seed happens
+  to score best here is not used for anything.
 
 **First round, held-out half (19 questions).** The second round settles two of its open
 points: the weights do beat rank fusion, and combining beats section titles alone. Run
@@ -769,7 +818,7 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] Report the vector path on the held-out half (it clearly lifts rank fusion; against the hand-set weights, ahead but unproven)
 - [ ] Entity-graph path
 - [x] Weight search: a random stage, then a genetic algorithm, five seeds, cross-validated on the tuning half (its gain does not survive cross-validation; the hand-set weights stay)
-- [ ] Report the searched weights on the held-out half (four comparisons fixed in advance)
+- [x] Report the searched weights on the held-out half (with the vector path they beat the configured weights, most of it from turning the path on; neither search clearly beats rank fusion)
 - [ ] Ablation report
 
 ## License
