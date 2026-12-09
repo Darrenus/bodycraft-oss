@@ -310,9 +310,13 @@ def _cmd_split(args: argparse.Namespace, out: TextIO) -> int:
         parent = load_split(args.extend)
     try:
         if parent is None:
+            if args.into:
+                raise ValueError("--into needs --extend: it places the questions added since an earlier split")
             split = make_split(questions, args.seed, groups)
         else:
-            split = extend_split(parent, questions, args.seed, groups, parent_file=Path(args.extend).name)
+            split = extend_split(
+                parent, questions, args.seed, groups, parent_file=Path(args.extend).name, into=args.into
+            )
     except SplitError as error:
         out.write(f"{args.extend}: {error}\n")
         return 1
@@ -628,6 +632,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="ID,ID",
         help="questions asking the same thing in other words; kept in one half (repeatable)",
+    )
+    split.add_argument(
+        "--into",
+        choices=HALVES,
+        help="with --extend: put every new question in this half, e.g. a batch written as a fresh test set",
     )
 
     ev = sub.add_parser("eval", help="compare ranking systems on one half of a labelled question set")

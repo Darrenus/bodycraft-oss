@@ -854,6 +854,47 @@ fusion worse. It does not show that an entity graph cannot help: these entities 
 and coarse, several are common words, and finer entities (API fields, commands, error
 messages) were not tried.
 
+**Batch 3: a fresh test set, rules fixed before its pages were drawn.** The
+49 held-out questions have now been reported on six times, so a third batch of 60 questions
+is written as a test set no result has been seen for. What 60 questions can show was worked
+out before the draw. With each question better, the same or worse in the proportions the
+held-out half showed, a simulated sign test (4,000 runs) at the corrected threshold below
+finds the large effects almost always and the small ones almost never. Batch 3 therefore
+replicates the large findings. It cannot settle the small gaps the held-out half left open,
+and a level result on those will mean "not shown", not "no difference".
+
+- **Pages.** `scripts/draw_targets.py` with seed 20261209 (the date, set before the draw),
+  run once on the label file as it stands with 100 questions, so pages that answer one of
+  them are left out. Quotas: 12 questions of each type. Pages are taken in drawn order and
+  each gets one question it answers, of a type that suits it, as for batch 2; every page
+  looked at is logged in `eval/k8s-zh/draw-batch3.md`.
+- **Drafting and review** as for batch 2: drafted from the drawn page, page titles, the
+  folder structure and the pages the drawn page links to, without running bodycraft; no
+  batch-3 question is run through bodycraft before its labels are frozen. A question dropped
+  in review is not replaced, so the review cannot steer which pages the batch covers.
+- **Split.** Every confirmed batch-3 question goes into the held-out half (`bodycraft split
+  --extend split-2.json --into heldout`, giving `split-3.json`), and batch 3 is evaluated
+  on its own (`--only-new`). The tuning half is unchanged, and nothing is chosen from batch 3.
+- **Four comparisons, fixed now** (p below 0.0125 to count), each a held-out finding to
+  replicate; the simulated power at 60 questions is in brackets:
+  1. `rrf:section+fts+vector@1` against `rrf:section+fts@1` (0.99): the vector path lifts
+     rank fusion.
+  2. `weights@0.5` against `rrf@0.5` (0.97): the hand-set weights beat four-path fusion.
+  3. `weights-section@0.5` against `weights@0.5` (0.73): section titles earn their place.
+  4. `weights-fts@0.5` against `weights@0.5` (0.86): full text earns its place.
+- **Descriptions, with their power stated now:** `weights+vector` against `weights` (0.17);
+  `weights+vector-semantic` against `weights+vector` (0.08); `weights:searched-vector`
+  against `weights+vector` (a held-out gap of 0.019, close to the 0.015 of the one before it, so
+  likewise rarely detected);
+  `weights+graph` against `weights` (0.02); `rrf:section+fts+graph@1` against
+  `rrf:section+fts@1` (0.61, for harm).
+
+The run, pinned before the draw (its nine pairs are the comparisons above, in that order):
+
+```
+bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-3.json --half heldout --only-new --db data/k8s-zh.db --unit-share 0.75,1 --vector --graph --rrf-paths section,fts --rrf-paths section,fts,vector --rrf-paths section,fts,graph --weights searched-vector=eval/k8s-zh/search/vector-best.json --ablate --pair rrf:section+fts+vector@1,rrf:section+fts@1 --pair weights@0.5,rrf@0.5 --pair weights-section@0.5,weights@0.5 --pair weights-fts@0.5,weights@0.5 --pair weights+vector@0.5,weights@0.5 --pair weights+vector-semantic@0.5,weights+vector@0.5 --pair weights:searched-vector,weights+vector@0.5 --pair weights+graph@0.5,weights@0.5 --pair rrf:section+fts+graph@1,rrf:section+fts@1 --detail
+```
+
 **First round, held-out half (19 questions).** The second round settles two of its open
 points: the weights do beat rank fusion, and combining beats section titles alone. Run
 once, after the choices below were committed, with the bigram query analysis that was configured then (fingerprint
@@ -1095,6 +1136,7 @@ src/bodycraft/
   tune.py       random stage, then genetic algorithm; cross-validated          [built]
 eval/k8s-zh/    questions.md (labels), split.json, split-2.json, results/       [built]
                 draw-batch2.md: how batch 2's pages were drawn
+                draw-batch3.md: how batch 3's pages were drawn
                 search/: the weights files the weight search wrote
 tests/          one test module per source module; fixtures/corpus is a six-file sample
 ```
@@ -1125,6 +1167,7 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] The entity-graph path: the corpus's own glossary as entities, off by default, with the rules for evaluating it fixed before its first run
 - [x] The graph path on the tuning half (level with the hand-set weights, worse in rank fusion; it stays off)
 - [x] Report the graph path on the held-out half (level with the hand-set weights again; worse in rank fusion on both halves)
+- [ ] Batch 3: 60 questions on freshly drawn pages, a test set to replicate the held-out findings (rules and run fixed before the draw)
 - [x] Weight search: a random stage, then a genetic algorithm, five seeds, cross-validated on the tuning half (its gain does not survive cross-validation; the hand-set weights stay)
 - [x] Report the searched weights on the held-out half (with the vector path they beat the configured weights, most of it from turning the path on; neither search clearly beats rank fusion)
 - [x] Ablation on the tuning half (section titles and full text earn their place; file name, file path and three of the four profiles are not shown to; nothing changes)

@@ -167,6 +167,7 @@ def extend_split(
     seed: int,
     together: Iterable[Iterable[str]] = (),
     parent_file: str = "",
+    into: Optional[str] = None,
 ) -> Split:
     """A split of every confirmed question that keeps ``parent``'s halves as they are.
 
@@ -174,13 +175,27 @@ def extend_split(
     half; the questions confirmed since are dealt as ``make_split`` deals them, counting
     the kept questions too, so the combined halves stay balanced by type. A group in
     ``together`` that includes a kept question goes whole into that question's half.
+
+    ``into`` puts every new question in one half instead, e.g. a batch written to be a
+    fresh test set (``heldout``), evaluated on its own with ``--only-new``. The seed is
+    then unused, and a group may not tie a new question to a kept one in the other half.
     """
     questions = list(questions)
     check_split(parent, questions)
     kept = {qid: half for half, ids in parent.halves.items() for qid in ids}
-    if not [q for q in confirmed(questions) if q.qid not in kept]:
+    new = [q.qid for q in confirmed(questions) if q.qid not in kept]
+    if not new:
         raise ValueError("no confirmed questions beyond those already split")
-    halves, groups = _deal(questions, seed, together, kept=kept)
+    if into is not None:
+        if into not in HALVES:
+            raise ValueError(f"no half {into!r}; use one of {HALVES}")
+        groups = sorted(sorted(set(group)) for group in together)
+        for group in groups:
+            if any(qid in kept and kept[qid] != into for qid in group) and any(qid not in kept for qid in group):
+                raise ValueError(f"cannot keep {group} together: some are in another half than {into}")
+        halves, groups = _deal(questions, seed, groups, kept={**kept, **{qid: into for qid in new}})
+    else:
+        halves, groups = _deal(questions, seed, together, kept=kept)
     groups = sorted(parent.together + groups)
     origin = {"file": parent_file, "labels_digest": parent.labels_digest}
     return Split(seed, labels_digest(questions), halves, groups, origin)

@@ -152,6 +152,22 @@ def test_extending_follows_and_guards_the_earlier_halves():
         extend_split(parent, [question("q01", gains={"b.md": 2.0})] + new[1:], seed=2)
 
 
+def test_a_batch_can_go_whole_into_one_half():
+    old = [question(f"q0{i}", "term") for i in range(1, 5)]
+    parent = make_split(old, seed=1)
+    tuned = parent.halves["tuning"][0]
+    new = old + [question("q05", "paraphrase"), question("q06", "paraphrase"), question("q07", "howto")]
+    child = extend_split(parent, new, seed=2, together=[["q05", "q06"]], parent_file="split.json", into="heldout")
+    assert child.halves["tuning"] == parent.halves["tuning"]
+    assert child.halves["heldout"] == sorted(parent.halves["heldout"] + ["q05", "q06", "q07"])
+    assert ["q05", "q06"] in child.together
+    assert extend_split(parent, new, seed=99, into="heldout").halves == child.halves  # the seed is unused
+    with pytest.raises(ValueError, match="another half"):
+        extend_split(parent, new, seed=2, together=[[tuned, "q05"]], into="heldout")
+    with pytest.raises(ValueError, match="no half"):
+        extend_split(parent, new, seed=2, into="test")
+
+
 def test_split_ids_sort_naturally(tmp_path):
     questions = [question(f"q{i:02d}") for i in range(95, 100)] + [question(f"q{i}") for i in range(100, 103)]
     split = make_split(questions, seed=4)

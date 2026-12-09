@@ -135,6 +135,13 @@ def test_split_can_be_extended_with_questions_confirmed_later(tmp_path):
     assert code == 0 and "1 questions in this half" in out and "added after `split.json`" in out
     code, out = run("eval", str(labels), "--split", str(split), "--db", db, "--only-new")
     assert code == 2 and "--extend" in out
+    split3 = tmp_path / "split-3.json"
+    code, out = run("split", str(labels), "--extend", str(split), "--out", str(split3), "--seed", "6", "--into", "heldout")
+    assert code == 0 and "tuning 2, heldout 4" in out
+    code, out = run("eval", str(labels), "--split", str(split3), "--half", "heldout", "--db", db, "--unit-share", "0.5", "--only-new")
+    assert code == 0 and "2 questions in this half" in out
+    code, out = run("split", str(labels), "--out", str(tmp_path / "s.json"), "--seed", "6", "--into", "heldout")
+    assert code == 2 and "--into needs --extend" in out
 
 
 def test_eval_can_compare_segmenters(tmp_path):
