@@ -18,8 +18,8 @@ of intuition.
 > built and run on both halves: section titles and full text carry the ranking, the file
 > name and path are not shown to help on this corpus, and with the vector path off the
 > four-profile merge is in practice one profile. The entity-graph path, built from the
-> corpus's own glossary, is level with the hand-set weights on the tuning half and costs
-> rank fusion; it stays off, and its held-out run is next. Every claim below is labelled either
+> corpus's own glossary, is level with the hand-set weights on both halves and makes rank
+> fusion worse, past the corrected threshold on the held-out half; it stays off. Every claim below is labelled either
 > **[design]** — intended behaviour, not yet built — or **[built]** — implemented and
 > covered by tests. Relevance numbers come from a question set over a public corpus, 39
 > questions in the first round and 99 in the second: settings are chosen on one half, and
@@ -814,11 +814,45 @@ row and per-question rank it shares with `tuning-ablation.md` matches exactly):
   `precise`'s weight, it rises to 0.619 (8 better, 3 worse).
 
 The held-out run (rule 4's two comparisons are the two rows of its "Pairs compared"
-section), pinned before it runs:
+section), pinned before it ran:
 
 ```
 bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --half heldout --db data/k8s-zh.db --unit-share 1 --graph --rrf-paths section,fts --rrf-paths section,fts,graph --pair weights+graph@0.5,weights@0.5 --pair rrf:section+fts+graph@1,rrf:section+fts@1 --ablate --detail
 ```
+
+Held-out result, run once after the rules, the tuning result and this command were
+committed (commit `17c62c3`; full report: [`heldout-graph.md`](eval/k8s-zh/results/heldout-graph.md);
+every row and per-question rank it shares with `heldout-ablation.md` and `heldout-vector.md`
+matches exactly). This is the sixth report on these 49 questions, with the caveat of rule 4.
+
+| on the 49 held-out questions | NDCG@10 | against | NDCG@10 | better / same / worse | p | below 0.025 | tuning half |
+|---|---|---|---|---|---|---|---|
+| `weights+graph` | 0.594 | `weights` | 0.606 | 11/24/14 | 0.69 | no | 15/17/18 |
+| `rrf:section+fts+graph@1` | 0.468 | `rrf:section+fts@1` | 0.585 | 11/11/27 | 0.01 | **yes, worse** | 12/9/29 |
+| `graph` alone (a description) | 0.188 | `weights` | 0.606 | 5/5/39 | < 0.001 | – | 6/6/38 |
+
+- **Added to the hand-set weights, level again.** 11 questions better, 14 worse, the mean
+  0.012 lower. Which kinds gain does not repeat: here identifiers gain (0.760 to 0.785) and
+  term questions lose (0.777 to 0.746), the reverse of the tuning half. The graph path
+  stays off.
+- **In rank fusion it costs, past the corrected threshold.** Adding the graph to the fusion
+  of section titles and full text lowers it from 0.585 to 0.468, 27 questions worse and 11
+  better (p = 0.01), as on the tuning half. On this corpus the graph is a path to leave out
+  of an equal-vote fusion.
+- **Alone, narrow on both halves.** 0.188 NDCG@10 (0.224 on tuning), with a relevant page in
+  the top ten for 21 of the 49 questions; best on term questions (0.381), close to nothing
+  on paraphrases (0.064) and troubleshooting (0.084).
+- **The ablation of `weights+graph`, as a description, repeats the tuning half's picture.**
+  Switching the graph off gives back `weights` (0.606). Without `precise` the mean falls by
+  0.024 (17 questions worse, 8 better); without `multi` it rises to 0.604 (6 better, 3
+  worse). Section titles and full text carry the ranking (0.103 and 0.124 lower without
+  them).
+
+What this shows is narrow. On this corpus, a graph whose entities are the documentation's
+own 162 glossary terms adds nothing measurable to the hand-set weights, and makes rank
+fusion worse. It does not show that an entity graph cannot help: these entities are few
+and coarse, several are common words, and finer entities (API fields, commands, error
+messages) were not tried.
 
 **First round, held-out half (19 questions).** The second round settles two of its open
 points: the weights do beat rank fusion, and combining beats section titles alone. Run
@@ -1090,7 +1124,7 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] Report the vector path on the held-out half (it clearly lifts rank fusion; against the hand-set weights, ahead but unproven)
 - [x] The entity-graph path: the corpus's own glossary as entities, off by default, with the rules for evaluating it fixed before its first run
 - [x] The graph path on the tuning half (level with the hand-set weights, worse in rank fusion; it stays off)
-- [ ] Report the graph path on the held-out half
+- [x] Report the graph path on the held-out half (level with the hand-set weights again; worse in rank fusion on both halves)
 - [x] Weight search: a random stage, then a genetic algorithm, five seeds, cross-validated on the tuning half (its gain does not survive cross-validation; the hand-set weights stay)
 - [x] Report the searched weights on the held-out half (with the vector path they beat the configured weights, most of it from turning the path on; neither search clearly beats rank fusion)
 - [x] Ablation on the tuning half (section titles and full text earn their place; file name, file path and three of the four profiles are not shown to; nothing changes)
