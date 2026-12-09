@@ -2,6 +2,7 @@
 
     bodycraft index CORPUS_DIR --db index.db
     bodycraft embed --db index.db           # vectors for the vector path (optional dependencies)
+    bodycraft graph CORPUS_DIR --db index.db # the entity graph for the graph path
     bodycraft search "如何配置 Pod 的资源限制" --db index.db
     bodycraft search --db index.db          # one query per line from stdin, or a prompt
     bodycraft labels eval/k8s-zh/questions.md --db index.db   # check a label file
@@ -9,6 +10,7 @@
     bodycraft split eval/k8s-zh/questions.md --extend eval/k8s-zh/split.json --out eval/k8s-zh/split-2.json --seed N
     bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split.json --db index.db
     bodycraft eval ... --vector              # add the vector systems
+    bodycraft eval ... --graph               # add the graph systems
     bodycraft tune eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --db index.db --paths literal --out DIR/literal
 
 In the prompt mode the weights file is re-read whenever it changes, so the effect of a
@@ -28,14 +30,13 @@ from typing import List, Optional, Sequence, TextIO
 
 from .config import VECTOR_QUERIES, load_config
 from .evaluate import (
+    ALL_PATHS,
     HALVES,
     LITERAL_PATHS,
     UNIT_SHARE_GRID,
-    VECTOR_PATHS,
     SplitError,
     check_split,
     extend_split,
-    SYSTEMS,
     VARIANT_PREFIX,
     WEIGHTS_PREFIX,
     ablation_systems,
@@ -61,6 +62,7 @@ from .search import SearchResult, Searcher
 DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "config" / "strategy_weights.json"
 SHOWN = (("file_name", "name"), ("file_path", "path"), ("section", "sect"), ("fts", "fts"))
 SHOWN_VECTOR = SHOWN + (("vector", "vec"),)
+SHOWN_GRAPH = (("graph", "grph"),)
 SNIPPET_CHARS = 70
 
 
@@ -88,15 +90,18 @@ def _print_result(result: SearchResult, searcher: Searcher, top: int, out: TextI
     unmatched = [t for t in weights if weights[t] == 0]
     out.write(f"query    {result.query}\n")
     if not weights:
-        out.write("terms    (none: the query has no searchable terms)\n\n")
-        return
-    out.write("terms    " + (" · ".join(f"{t} ×{weights[t]:.2f}" for t in terms) or "(none found)") + "\n")
+        out.write("terms    (none: the query has no searchable terms)\n")
+        if not result.results:  # the vector and graph paths need no terms
+            out.write("\n")
+            return
+    else:
+        out.write("terms    " + (" · ".join(f"{t} ×{weights[t]:.2f}" for t in terms) or "(none found)") + "\n")
     if unmatched:
         out.write("unfound  " + " · ".join(unmatched) + "\n")
     out.write(f"weights  {result.config_digest}   {len(result.results)} files matched\n\n")
     if not result.results:
         return
-    shown = SHOWN_VECTOR if result.vector else SHOWN
+    shown = (SHOWN_VECTOR if result.vector else SHOWN) + (SHOWN_GRAPH if result.graph else ())
     header = "  #  score  winner    " + "  ".join(f"{label:>4}" for _, label in shown) + "  file\n"
     out.write(header)
     for rank, file in enumerate(result.top(top), start=1):
@@ -106,10 +111,13 @@ def _print_result(result: SearchResult, searcher: Searcher, top: int, out: TextI
         if snippet:
             out.write(f"{'':13}{snippet}\n")
     out.write("\ncolumns are weight × match rate under the winning profile; they add up to the score.\n")
-    if result.vector:
-        out.write("the graph path is not built yet and contributes 0.\n\n")
+    off = [f"the {name} path" for name, on in (("vector", result.vector), ("graph", result.graph)) if not on]
+    if len(off) == 2:
+        out.write(f"{off[0]} and {off[1]} are off in this weights file; both contribute 0.\n\n")
+    elif off:
+        out.write(f"{off[0]} is off in this weights file and contributes 0.\n\n")
     else:
-        out.write("the vector path is off in this weights file and the graph path is not built; both contribute 0.\n\n")
+        out.write("\n")
 
 
 def _result_json(result: SearchResult, top: int) -> dict:
@@ -174,6 +182,29 @@ def _cmd_embed(args: argparse.Namespace, out: TextIO) -> int:
         + f"embedded {stats.embedded} chunks with {stats.embedder} in {stats.seconds:.1f}s"
         + (f"; {stats.current} were already current" if stats.current else "")
         + f" -> {args.db}\n"
+    )
+    return 0
+
+
+def _cmd_graph(args: argparse.Namespace, out: TextIO) -> int:
+    if not Path(args.db).exists():
+        out.write(f"no index at {args.db}; run `bodycraft index {args.corpus} --db {args.db}` first\n")
+        return 2
+    from .graph import build_graph
+
+    with connect(args.db) as conn:
+        try:
+            stats = build_graph(conn, args.corpus, glossary_dir=args.glossary)
+        except (OSError, ValueError) as error:  # not the indexed corpus, or no glossary in it
+            out.write(f"{error}\n")
+            return 1
+    unknown = stats.unknown_terms
+    out.write(
+        f"entities      {stats.entities} glossary entries under {args.glossary}, {stats.names} names\n"
+        f"links         {stats.links} on {stats.linked_files} files; {stats.about} to an entry's home page\n"
+        f"no home page  {stats.homes_missing} entries link to no page in the corpus\n"
+        f"unknown tags  {len(unknown)}" + (f": {', '.join(unknown)}" if unknown else "") + "\n"
+        f"digest        {stats.digest} -> {args.db}\n"
     )
     return 0
 
@@ -331,7 +362,8 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
     try:
         shares = parse_unit_shares(args.unit_share, config.params["unit_share"])
         segmenters = parse_segmenters(args.segmenter, config.segmenter)
-        fusions = parse_fusions(args.rrf_paths, VECTOR_PATHS if args.vector else LITERAL_PATHS)
+        on = {"vector": args.vector, "graph": args.graph}
+        fusions = parse_fusions(args.rrf_paths, tuple(p for p in ALL_PATHS if on.get(p, True)))
         forms = [config.vector_query] + [f.strip() for f in (args.vector_query or "").split(",") if f.strip()]
         unknown = [form for form in forms if form not in VECTOR_QUERIES]
         if unknown:
@@ -341,10 +373,16 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
         others = _other_weights(args.weights)
         shares = sorted(set(shares) | {other.params["unit_share"] for _, other, _ in others})
         pairs = parse_pairs(args.pair)
-        systems = (SYSTEMS if args.vector else LITERAL_PATHS + ("rrf", "weights")) + tuple(map(fusion_name, fusions))
+        systems = (
+            LITERAL_PATHS
+            + tuple(p for p in ("vector", "graph") if on[p])
+            + ("rrf", "weights")
+            + tuple(f"weights+{p}" for p in ("vector", "graph") if on[p])
+            + tuple(map(fusion_name, fusions))
+        )
         systems += tuple(WEIGHTS_PREFIX + name for name, _, _ in others)
         systems += tuple(VARIANT_PREFIX + form for form in list(dict.fromkeys(forms))[1:] if args.vector)
-        systems += ablation_systems(config, args.vector) if args.ablate else ()
+        systems += ablation_systems(config, args.vector, args.graph) if args.ablate else ()
         check_pairs(pairs, systems, shares)
     except ValueError as error:
         out.write(f"{error}\n")
@@ -369,10 +407,16 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
         subset = f"only the questions added after `{split.extends['file']}`; the rest of this half is left out"
     covered = split_ids(split)
     outside = [q for q in confirmed(questions) if q.qid not in covered]
-    vector_note = ""
+    vector_note = graph_note = ""
     with connect(args.db) as conn:
         n_files = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
         try:
+            graph = None
+            if args.graph:
+                from .graph import GraphIndex
+
+                graph = GraphIndex.load(conn)
+                graph_note = graph.describe()
             vectors = None
             if args.vector:
                 from .vector import VECTOR_TOP_K, VectorSearch
@@ -385,7 +429,7 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
                 )
             runs = evaluate(
                 conn, half, config, shares, segmenters, fusions, vectors, forms if args.vector else None,
-                [(name, other) for name, other, _ in others], ablate=args.ablate,
+                [(name, other) for name, other, _ in others], ablate=args.ablate, graph=graph,
             )
         except (ImportError, RuntimeError, ValueError) as error:  # a missing dependency or vectors; a weights file that does not fit
             out.write(f"{error}\n")
@@ -399,9 +443,10 @@ def _cmd_eval(args: argparse.Namespace, out: TextIO) -> int:
         "outside": str(len(outside)) if outside else "",
         "subset": subset,
         "vectors": vector_note,
+        "graph": graph_note,
         "others": "; ".join(
             f"`{name}` = `{_shown_path(path)}` (digest `{other.digest}`, unit_share {other.params['unit_share']:g}, "
-            f"vector {'on' if other.vector else 'off'})"
+            f"vector {'on' if other.vector else 'off'}" + (", graph on" if other.graph else "") + ")"
             for name, other, path in others
         ),
     }
@@ -549,6 +594,13 @@ def build_parser() -> argparse.ArgumentParser:
     embed.add_argument("--replace", action="store_true", help="replace vectors made by another embedder")
     embed.add_argument("--progress", action="store_true", help="show progress")
 
+    gr = sub.add_parser("graph", help="build the entity graph for the graph path from the corpus's glossary")
+    gr.add_argument("corpus", help="the corpus root folder the index was built from")
+    gr.add_argument("--db", default="index.db", help="index file (default: index.db)")
+    gr.add_argument(
+        "--glossary", default="reference/glossary", help="glossary folder under the corpus root (default: %(default)s)"
+    )
+
     search = sub.add_parser("search", help="search the index; no query reads queries from stdin")
     search.add_argument("query", nargs="?", help="the question; omit for one query per input line")
     search.add_argument("--db", default="index.db", help="index file (default: index.db)")
@@ -606,6 +658,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="score only the questions this split added to the split it extends",
     )
     ev.add_argument("--vector", action="store_true", help="add the vector systems; needs `bodycraft embed` first")
+    ev.add_argument("--graph", action="store_true", help="add the graph systems; needs `bodycraft graph` first")
     ev.add_argument(
         "--vector-query",
         metavar="FORMS",
@@ -658,6 +711,8 @@ def main(argv: Optional[List[str]] = None, out: TextIO = sys.stdout, stdin: Text
         return _cmd_index(args, out)
     if args.command == "embed":
         return _cmd_embed(args, out)
+    if args.command == "graph":
+        return _cmd_graph(args, out)
     if args.command == "labels":
         return _cmd_labels(args, out)
     if args.command == "split":

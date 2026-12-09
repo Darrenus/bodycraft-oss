@@ -36,18 +36,23 @@ score those settings.
   and ``vector`` becomes a path that ``rrf:<paths>`` can fuse. Plain ``rrf`` and
   ``weights`` stay the four literal paths, so reports made before the vector path existed
   can still be reproduced.
+- With the entity graph (``graph.py``), on request: ``graph``, the graph path alone, and
+  ``weights+graph``, the configured profiles with the graph path's rates added; ``graph``
+  becomes a path that ``rrf:<paths>`` can fuse. Each system sees only its own paths:
+  ``weights+vector`` does not see the graph, nor ``weights+graph`` the vectors.
 
 **Other weights files.** ``weights:<name>`` scores with another weights file (for
 instance one written by the weight search, ``tune.py``) at that file's own
-``unit_share``, segmenter and vector switch, next to the configured weights.
+``unit_share``, segmenter and vector and graph switches, next to the configured weights.
 
 **Ablation**, on request: each component of the configured weights switched off in turn,
 everything else kept, at the configured ``unit_share`` and segmenter. A path is switched
 off by taking out its rates, so a file that only it found leaves the candidates and the
 other weights stay as they are (``weights-fts``); a profile, by dropping it from the
 max-merge (``weights-precise``). With vectors, the same is done to ``weights+vector``
-(``weights+vector-vector`` is then ``weights`` by another route). Each is reported against
-the system it was taken from, not against the configured weights.
+(``weights+vector-vector`` is then ``weights`` by another route), and with the graph to
+``weights+graph``. Each is reported against the system it was taken from, not against
+the configured weights.
 
 **Pairs.** The main table compares every system with the configured weights. Any other
 comparison can be named in advance, ``first,second`` with ``system@unit_share`` on each
@@ -57,7 +62,7 @@ losses and sign test, so a comparison fixed before a run is computed by the same
 everything else.
 
 ``section``, ``fts``, ``rrf`` and ``weights`` depend on ``unit_share`` and are run at
-every value asked for. ``file_name``, ``file_path`` and ``vector`` do not, and are run once. Every
+every value asked for. ``file_name``, ``file_path``, ``vector`` and ``graph`` do not, and are run once. Every
 system can also be run under more than one query segmenter (``query.py``), to compare
 how Chinese questions are split.
 
@@ -90,13 +95,15 @@ from .score import score_files
 RRF_K = 60
 CUTOFF = 10
 UNIT_SHARE_GRID = (0.0, 0.25, 0.5, 0.75, 1.0)
-SHARE_FREE = ("file_name", "file_path", "vector")  # paths whose rates do not depend on unit_share
+SHARE_FREE = ("file_name", "file_path", "vector", "graph")  # paths whose rates do not depend on unit_share
 VECTOR_PATHS = LITERAL_PATHS + ("vector",)
-SYSTEMS = LITERAL_PATHS + ("vector", "rrf", "weights", "weights+vector")
+GRAPH_PATHS = LITERAL_PATHS + ("graph",)
+ALL_PATHS = LITERAL_PATHS + ("vector", "graph")
+SYSTEMS = LITERAL_PATHS + ("vector", "graph", "rrf", "weights", "weights+vector", "weights+graph")
 FUSION_PREFIX = "rrf:"
 VARIANT_PREFIX = "vector:"
 WEIGHTS_PREFIX = "weights:"
-ABLATION_BASES = ("weights+vector", "weights")  # longest first, so a name parses to its own base
+ABLATION_BASES = ("weights+vector", "weights+graph", "weights")  # longest first, so a name parses to its own base
 
 
 def fusion_subsets(paths: Sequence[str]) -> Tuple[Tuple[str, ...], ...]:
@@ -342,22 +349,28 @@ def evaluate(
     vector_queries: Optional[Sequence[str]] = None,
     other_weights: Sequence[Tuple[str, WeightConfig]] = (),
     ablate: bool = False,
+    graph=None,
 ) -> List[SystemRun]:
     """Every system on every question, ordered by system, ``unit_share`` and segmenter.
 
     ``segmenters`` defaults to the configured one. ``fusions`` adds rank fusion over each
     given subset of paths. ``vectors`` (a ``vector.VectorSearch``) adds the vector systems;
     ``vector_queries`` lists the question forms to run, the first being the one the other
-    vector systems use (default: the configured form). ``ablate`` adds each component of
-    the configured weights switched off in turn (``ablation_systems``). Searches are not
-    logged: an evaluation is not usage.
+    vector systems use (default: the configured form). ``graph`` (a ``graph.GraphIndex``)
+    adds the graph systems. ``ablate`` adds each component of the configured weights
+    switched off in turn (``ablation_systems``). Searches are not logged: an evaluation is
+    not usage.
     """
     segmenters = list(segmenters or [config.segmenter])
     fusions = [tuple(subset) for subset in fusions]
     if any("vector" in subset for subset in fusions) and vectors is None:
         raise ValueError("fusing the vector path needs vectors")
+    if any("graph" in subset for subset in fusions) and graph is None:
+        raise ValueError("fusing the graph path needs the entity graph")
     forms = list(dict.fromkeys(vector_queries or [config.vector_query])) if vectors is not None else []
     vector_rates = {(q.qid, form): vectors.rates(q.question, form) for q in questions for form in forms}
+    graph_rates = {q.qid: graph.rates(q.question) for q in questions} if graph is not None else {}
+    outside = bool(forms) or graph is not None  # paths that join files without the terms
     for name, other in other_weights:
         if other.params["unit_share"] not in unit_shares:
             raise ValueError(f"weights:{name} uses unit_share {other.params['unit_share']:g}, which this run does not try")
@@ -365,6 +378,8 @@ def evaluate(
             raise ValueError(f"weights:{name} uses segmenter {other.segmenter}, which this run does not try")
         if other.vector and (not forms or other.vector_query != forms[0]):
             raise ValueError(f"weights:{name} turns the vector path on; run with --vector and question form {other.vector_query}")
+        if other.graph and graph is None:
+            raise ValueError(f"weights:{name} turns the graph path on; run with --graph")
     configured = config.params["unit_share"]
     if ablate:
         ablation_systems(config)  # refuses ambiguous names before anything runs
@@ -386,8 +401,11 @@ def evaluate(
             for q in questions:
                 terms = analyzed[q.qid]
                 rates = vector_rates[(q.qid, forms[0])] if forms else None
-                _, matches = retrieve(conn, terms.terms, terms.pieces, unit_share=share, vector_rates=rates)
-                paths = VECTOR_PATHS if forms else LITERAL_PATHS
+                _, matches = retrieve(
+                    conn, terms.terms, terms.pieces, unit_share=share, vector_rates=rates,
+                    graph_rates=graph_rates.get(q.qid),
+                )
+                paths = LITERAL_PATHS + (("vector",) if forms else ()) + (("graph",) if graph is not None else ())
                 by_path = {dim: rank_by_path(matches, dim) for dim in paths}
                 for dim in paths:
                     if dim not in SHARE_FREE:
@@ -402,16 +420,25 @@ def evaluate(
                     free = all(dim in SHARE_FREE for dim in subset)
                     if not free or i == 0:
                         record(fusion_name(subset), None if free else share, seg, q, rrf(by_path[d] for d in subset))
-                literal = _literal_only(matches) if forms else matches
+                literal = _restrict(matches, LITERAL_PATHS) if outside else matches
+                with_vector = _restrict(matches, VECTOR_PATHS) if forms else []
+                with_graph = _restrict(matches, GRAPH_PATHS) if graph is not None else []
                 record("weights", share, seg, q, [(f.rel_path, f.score) for f in score_files(literal, config)])
                 if forms:
-                    record("weights+vector", share, seg, q, [(f.rel_path, f.score) for f in score_files(matches, config)])
+                    record("weights+vector", share, seg, q, [(f.rel_path, f.score) for f in score_files(with_vector, config)])
+                if graph is not None:
+                    record("weights+graph", share, seg, q, [(f.rel_path, f.score) for f in score_files(with_graph, config)])
                 for name, other in other_weights:
                     if other.segmenter == seg and other.params["unit_share"] == share:
-                        seen = matches if other.vector else literal
+                        own = LITERAL_PATHS + (("vector",) if other.vector else ()) + (("graph",) if other.graph else ())
+                        seen = _restrict(matches, own) if outside else matches
                         record(WEIGHTS_PREFIX + name, None, seg, q, [(f.rel_path, f.score) for f in score_files(seen, other)])
                 if ablate and share == configured and seg == config.segmenter:
-                    bases = [("weights", literal, LITERAL_PATHS)] + ([("weights+vector", matches, VECTOR_PATHS)] if forms else [])
+                    bases = (
+                        [("weights", literal, LITERAL_PATHS)]
+                        + ([("weights+vector", with_vector, VECTOR_PATHS)] if forms else [])
+                        + ([("weights+graph", with_graph, GRAPH_PATHS)] if graph is not None else [])
+                    )
                     for base, seen, in_play in bases:
                         for dim in in_play:
                             scored = score_files(_without(seen, dim, in_play), config)
@@ -429,7 +456,7 @@ def evaluate(
         elif r.system.startswith(VARIANT_PREFIX):
             place = order["vector"] + 0.5
         elif r.system.startswith(WEIGHTS_PREFIX):
-            place = order["weights+vector"] + 0.5
+            place = len(SYSTEMS) - 0.5  # after every base system
         elif ablation_of(r.system):
             place = order[ablation_of(r.system)[0]] + 0.25
         else:
@@ -439,12 +466,16 @@ def evaluate(
     return sorted(runs.values(), key=rank)
 
 
-def ablation_systems(config: WeightConfig, vector: bool = False) -> Tuple[str, ...]:
+def ablation_systems(config: WeightConfig, vector: bool = False, graph: bool = False) -> Tuple[str, ...]:
     """The names ``ablate`` adds: each path, then each profile, left out of each base system."""
-    clash = sorted(set(config.profiles) & set(VECTOR_PATHS))
+    clash = sorted(set(config.profiles) & set(ALL_PATHS))
     if clash:
         raise ValueError(f"a profile named like a path ({', '.join(clash)}) would make ablation names ambiguous")
-    bases = (("weights", LITERAL_PATHS),) + ((("weights+vector", VECTOR_PATHS),) if vector else ())
+    bases = (
+        (("weights", LITERAL_PATHS),)
+        + ((("weights+vector", VECTOR_PATHS),) if vector else ())
+        + ((("weights+graph", GRAPH_PATHS),) if graph else ())
+    )
     names: List[str] = []
     for base, paths in bases:
         names += [f"{base}-{dim}" for dim in paths]
@@ -471,12 +502,21 @@ def _without(matches: Iterable[FileMatch], dim: str, paths: Sequence[str]) -> Li
     ]
 
 
-def _literal_only(matches: Iterable[FileMatch]) -> List[FileMatch]:
-    """The files a literal path hit, with the vector rate taken out: what ``weights`` saw before vectors."""
+def _restrict(matches: Iterable[FileMatch], paths: Sequence[str]) -> List[FileMatch]:
+    """What a system that uses only ``paths`` sees: the files they hit, with the other paths' rates taken out.
+
+    ``_restrict(matches, LITERAL_PATHS)`` is what ``weights`` saw before the vector and graph paths existed.
+    """
+    out = [dim for dim in ALL_PATHS if dim not in paths]
     return [
-        FileMatch(m.file_id, m.rel_path, {**m.rates, "vector": 0.0}, {d: t for d, t in m.matched.items() if d != "vector"})
+        FileMatch(
+            m.file_id,
+            m.rel_path,
+            {**m.rates, **{dim: 0.0 for dim in out}},
+            {d: t for d, t in m.matched.items() if d not in out},
+        )
         for m in matches
-        if any(m.rates.get(dim, 0.0) > 0.0 for dim in LITERAL_PATHS)
+        if any(m.rates.get(dim, 0.0) > 0.0 for dim in paths)
     ]
 
 
@@ -494,7 +534,8 @@ def parse_fusions(specs: Sequence[str], paths: Sequence[str] = LITERAL_PATHS) ->
         names = [part.strip() for part in spec.split(",") if part.strip()]
         unknown = [name for name in names if name not in paths]
         if unknown:
-            hint = " (the vector path needs --vector)" if "vector" in unknown else ""
+            needs = [f"the {dim} path needs --{dim}" for dim in ("vector", "graph") if dim in unknown]
+            hint = f" ({'; '.join(needs)})" if needs else ""
             raise ValueError(f"unknown path {unknown} in --rrf-paths; use {tuple(paths)}{hint}")
         subset = tuple(p for p in paths if p in names)
         if len(subset) < 2:
@@ -689,6 +730,7 @@ def render_report(
         f"- weights: `{sources['config']}`, digest `{config.digest}`; configured unit_share {configured:g}, "
         f"segmenter {config.segmenter}" + (f"; compared: {', '.join(segmenters)}" if compared else ""),
         *([f"- vectors: {sources['vectors']}"] if sources.get("vectors") else []),
+        *([f"- graph: {sources['graph']}"] if sources.get("graph") else []),
         *([f"- other weights: {sources['others']}"] if sources.get("others") else []),
         "",
     ]
@@ -757,6 +799,12 @@ def render_report(
                 lines.append(
                     f"Best that includes the vector path: {with_vector.system[len(FUSION_PREFIX):]} at unit_share {share}."
                 )
+            with_graph = best_fusion(fused, qids, config.segmenter, require="graph")
+            if with_graph is not None and with_graph is not best:
+                share = "–" if with_graph.unit_share is None else f"{with_graph.unit_share:g}"
+                lines.append(
+                    f"Best that includes the graph path: {with_graph.system[len(FUSION_PREFIX):]} at unit_share {share}."
+                )
 
     if pairs:
         lines += [
@@ -778,7 +826,11 @@ def render_report(
             )
 
     if ablated:
-        names = ablation_systems(config, vector=any(r.system.startswith("weights+vector-") for r in ablated))
+        names = ablation_systems(
+            config,
+            vector=any(r.system.startswith("weights+vector-") for r in ablated),
+            graph=any(r.system.startswith("weights+graph-") for r in ablated),
+        )
         ablated.sort(key=lambda r: names.index(r.system))
         lines += [
             "",

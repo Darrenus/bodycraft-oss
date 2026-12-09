@@ -105,6 +105,16 @@ CREATE TABLE IF NOT EXISTS file_entities (
     PRIMARY KEY (file_id, entity_id)
 );
 CREATE INDEX IF NOT EXISTS idx_file_entities_entity ON file_entities(entity_id);
+-- The names a question can call an entity by (graph.py), and where the graph came from.
+CREATE TABLE IF NOT EXISTS entity_names (
+    entity_id  INTEGER NOT NULL REFERENCES entities(entity_id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    PRIMARY KEY (entity_id, name)
+);
+CREATE TABLE IF NOT EXISTS graph_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 
 -- Features of one search. No chunk text, no model output: a row stays small enough
 -- that logging every search is free, and the log carries no corpus content.

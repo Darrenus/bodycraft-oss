@@ -50,7 +50,7 @@ from .evaluate import (
     LITERAL_PATHS,
     UNIT_SHARE_GRID,
     SystemRun,
-    _literal_only,
+    _restrict,
     _p,
     question_metrics,
     rank_by_path,
@@ -134,7 +134,7 @@ def collect(
         rates = vectors.rates(q.question, config.vector_query) if vectors is not None else None
         for share in shares:
             _, matches = retrieve(conn, terms.terms, terms.pieces, unit_share=share, vector_rates=rates)
-            found[("literal", share)].append(_literal_only(matches) if rates is not None else matches)
+            found[("literal", share)].append(_restrict(matches, LITERAL_PATHS) if rates is not None else matches)
             if rates is not None:
                 found[("vector", share)].append(matches)
             for paths, at in bars:

@@ -15,6 +15,8 @@ data, never code. This module is the only reader of that file.
   vectors made by ``bodycraft embed``. ``vector_query`` says how a question is embedded:
   with the model's retrieval instruction in front (``"instruction"``, the default) or as
   it is (``"plain"``).
+- ``graph`` turns the graph path on (``graph.py``); it is off by default, and needs the
+  entity graph made by ``bodycraft graph``.
 - ``WeightConfig.digest`` is a short fingerprint of the weights alone. It goes into
   ``search_log.config_digest``, so every logged ranking can be traced back to the
   exact weights that produced it. Key order, whitespace and ``_note`` fields do not
@@ -24,7 +26,7 @@ data, never code. This module is the only reader of that file.
   recorded in those results. The same goes for ``vector``: a configuration with the
   vector path off has the fingerprint it had before the path existed, and
   ``vector_query`` enters the fingerprint only when the path is on, the only time it
-  changes a ranking.
+  changes a ranking. Likewise ``graph`` enters it only when it is on.
 - ``ConfigStore`` re-reads the file when it changes on disk, so a search always uses
   the current weights without a restart. If an edit leaves the file invalid, the
   store keeps serving the last good config and records the error instead of
@@ -69,6 +71,7 @@ class WeightConfig:
     segmenter: str = DEFAULT_SEGMENTER
     vector: bool = False
     vector_query: str = DEFAULT_VECTOR_QUERY
+    graph: bool = False
 
     @property
     def digest(self) -> str:
@@ -78,6 +81,8 @@ class WeightConfig:
             fingerprinted["segmenter"] = self.segmenter
         if self.vector:
             fingerprinted["vector"] = {"query": self.vector_query}
+        if self.graph:
+            fingerprinted["graph"] = True
         canonical = json.dumps(fingerprinted, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
@@ -96,7 +101,7 @@ def parse_config(raw: Any) -> WeightConfig:
     """Validate a decoded JSON document and return the weights it describes."""
     if not isinstance(raw, dict):
         raise ValueError("config: top level must be a JSON object")
-    known = ("profiles", "params", "segmenter", "vector", "vector_query")
+    known = ("profiles", "params", "segmenter", "vector", "vector_query", "graph")
     unknown = [key for key in raw if key not in known and not key.startswith("_")]
     if unknown:
         raise ValueError(f"config: unknown top-level keys {unknown} (notes must start with '_')")
@@ -146,9 +151,17 @@ def parse_config(raw: Any) -> WeightConfig:
     vector_query = raw.get("vector_query", DEFAULT_VECTOR_QUERY)
     if vector_query not in VECTOR_QUERIES:
         raise ValueError(f"vector_query: {vector_query!r} is not one of {VECTOR_QUERIES}")
+    graph = raw.get("graph", False)
+    if not isinstance(graph, bool):
+        raise ValueError(f"graph: expected true or false, got {graph!r}")
 
     return WeightConfig(
-        profiles=profiles, params=params, segmenter=segmenter, vector=vector, vector_query=vector_query
+        profiles=profiles,
+        params=params,
+        segmenter=segmenter,
+        vector=vector,
+        vector_query=vector_query,
+        graph=graph,
     )
 
 

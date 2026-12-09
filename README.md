@@ -8,8 +8,8 @@ of evidence. The hard question is not how to run them; it is how much to trust e
 This project answers that question with a search over a labelled evaluation set instead
 of intuition.
 
-> **Status.** Every retrieval path but the entity graph, the four scoring strategies, the
-> merge and an evaluation harness run end to end on a real corpus, from the command line.
+> **Status.** All five retrieval paths, the four scoring strategies, the merge and an
+> evaluation harness run end to end on a real corpus, from the command line.
 > The vector path is evaluated and off by default: it clearly improves rank fusion, and is
 > ahead of the hand-set weights without enough evidence to switch it on. The weight search
 > is built and run: on 50 tuning questions its gain does not survive cross-validation, so
@@ -17,7 +17,9 @@ of intuition.
 > ones only together with the vector path, and do not clearly beat rank fusion. Ablation is
 > built and run on both halves: section titles and full text carry the ranking, the file
 > name and path are not shown to help on this corpus, and with the vector path off the
-> four-profile merge is in practice one profile. The entity-graph path is next. Every claim below is labelled either
+> four-profile merge is in practice one profile. The entity-graph path, built from the
+> corpus's own glossary, is level with the hand-set weights on the tuning half and costs
+> rank fusion; it stays off, and its held-out run is next. Every claim below is labelled either
 > **[design]** — intended behaviour, not yet built — or **[built]** — implemented and
 > covered by tests. Relevance numbers come from a question set over a public corpus, 39
 > questions in the first round and 99 in the second: settings are chosen on one half, and
@@ -418,7 +420,7 @@ Held-out result, run once after the rules and the tuning result were committed (
 half. For a set of paths *in play* it searches the weight of each path in each of the four
 profiles, and `unit_share` (0, 0.25, 0.5, 0.75 or 1). A path not in play gets weight 0, so
 each profile still sums to 6 and all of it sits on paths that can score; the hand-set
-weights leave 0.5 to 1 of each profile on the entity-graph path, which is not built. There
+weights leave 0.5 to 1 of each profile on the entity-graph path, which was not built then. There
 are two searches: the four literal paths (16 weights), and those plus the vector path (20
 weights, question with the instruction in front). The objective is mean NDCG@10 on the 50
 tuning questions, computed as `bodycraft eval` computes it: a setting is scored with the
@@ -713,6 +715,111 @@ The same weights with the vector path on, as a description (0.657 with every com
   troubleshooting gain, while how-to (0.653 to 0.611) and term questions (0.877 to 0.850)
   lose. It remains a description, and the vector path stays off.
 
+**The graph path: rules fixed before its first run.** [built] `bodycraft graph CORPUS_DIR
+--db DB` (`graph.py`) reads the corpus's own glossary and the tags its pages carry, and
+stores an entity graph in the index; no entity in it was chosen here. The Kubernetes
+documentation keeps one page per term under `reference/glossary`, and pages tag the terms
+they use with a shortcode that names the entry. On this corpus:
+
+- **Entities** are the 162 glossary entries, each known by its file name, ignoring case,
+  which is what the tags use: ten entries carry an `id` that differs from their file name
+  by more than letter case, the tags that name one of them use the file name, and none
+  uses such an `id`.
+- **Names** are the parts of an entry's title and `aka` aliases, split at brackets and
+  semicolons, plus its file name, plus the run-together spelling of an English name of two
+  or more capitalised words (`Persistent Volume` → `PersistentVolume`); names shorter than
+  two characters are dropped. 473 names; no name belongs to two entities.
+- **Links.** A file is linked to an entity at 1.0 if it is the page the entry's `full_link`
+  points to (directly, or through the `aliases` a moved page declares), and at 0.5 if it
+  tags the term outside HTML comments or is the entry's own page; the stronger link
+  counts. 1,387 links on 480 of the 1,697 files. 100 entries have a home page in the
+  corpus and 62 do not: 41 give no link, 15 link to another site, 6 to an address no page
+  in the corpus has. Every tag names a known entry.
+- **A question's entities** are found by reading it left to right and taking, at each
+  position, the longest name that starts there, ignoring case; an English name must not run
+  on into a longer word (`Pod` is not found in `PodSecurity`).
+- **Rate.** A file's rate is the share of the question's entities it is linked to, each
+  at its link's strength and weighted by the rarity weight the literal paths give a term,
+  counting the files linked to the entity. A file that is the home page of every entity the
+  question names scores 1.
+- **Not built:** following relations from one entity to another. The design this
+  re-implements took that step out of its ranking, and so does this one.
+
+The path is off by default (`"graph": true` turns it on), and a weights file with it off
+keeps its fingerprint, so earlier reports still reproduce: three of them
+(`tuning-vector.md`, `tuning-search-check.md`, `tuning-ablation.md`) were re-run with the
+graph code in place and match byte for byte, the date aside. The extraction rules were fixed
+from the glossary and the pages alone, before any question was run through the path. Three
+of them came from checking the extraction against the corpus, by asking why an entry had no
+home page or a tag named no entry: one entry spells the key `full-link`, one moved page is
+found only through its `aliases`, and tags name entries by file name.
+
+One risk is visible in the data before any run. The glossary defines common words as terms
+(`资源`, `名称`, `对象`, `服务`, `容器`), so most questions will name some entity, and `Pod`
+alone is linked to 100 files. Only the rarity weight tempers them. No stop list is chosen by
+hand, because choosing one would be choosing the entities.
+
+1. **Shipping.** The shipped weights turn the graph path on only if `weights+graph` (the
+   hand-set weights with the graph path's rates added, at the shipped `unit_share`, 0.5)
+   beats `weights` on the tuning half: more questions better than worse, p < 0.05, and a
+   higher mean NDCG@10. The graph weights in the profiles are the hand-set ones (0.5 in
+   `precise` and `semantic`, 1 in `multi` and `balanced`), never tuned; tuning them is not
+   part of this step.
+2. **Against the bar.** The rank fusion of section titles, full text and graph is compared
+   with the fusion of section titles and full text, both at `unit_share` 1: the
+   parameter-free bar since the rank-fusion round. On the tuning half this is a
+   description.
+3. **Descriptions.** The graph path alone, and the ablation of `weights+graph` (each path
+   and each profile switched off in turn), describe what the path does; nothing is chosen
+   from them.
+4. **One held-out run, two comparisons fixed now** (p below 0.025 to count): `weights+graph`
+   against `weights` at 0.5, and `rrf:section+fts+graph@1` against `rrf:section+fts@1`,
+   whatever the tuning half shows. Every other row is a description. That run will be the
+   sixth report on these 49 questions, and each path's rank of the first relevant page on
+   every one of them is already published, so it is a weaker test than a first look.
+
+The tuning run:
+
+```
+bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --db data/k8s-zh.db --unit-share 1 --graph --rrf-paths section,fts --rrf-paths section,fts,graph --pair weights+graph@0.5,weights@0.5 --pair rrf:section+fts+graph@1,rrf:section+fts@1 --ablate --detail
+```
+
+Tuning result (full report: [`tuning-graph.md`](eval/k8s-zh/results/tuning-graph.md); every
+row and per-question rank it shares with `tuning-ablation.md` matches exactly):
+
+| on the 50 tuning questions | NDCG@10 | against | NDCG@10 | better / same / worse | p |
+|---|---|---|---|---|---|
+| `weights+graph` (rule 1) | 0.613 | `weights` | 0.622 | 15/17/18 | 0.73 |
+| `rrf:section+fts+graph@1` (rule 2) | 0.486 | `rrf:section+fts@1` | 0.588 | 12/9/29 | 0.01 |
+| `graph` alone | 0.224 | `weights` | 0.622 | 6/6/38 | < 0.001 |
+
+- **Rule 1: the graph path stays off.** Added to the hand-set weights it is level: 15
+  questions better, 18 worse, the mean 0.009 lower. Term questions gain (0.771 to 0.800)
+  and how-to questions a little (0.729 to 0.743); troubleshooting questions lose (0.556 to
+  0.493), and identifiers too (0.777 to 0.753).
+- **In rank fusion it costs.** Adding the graph to the fusion of section titles and full
+  text lowers it from 0.588 to 0.486, 29 questions worse and 12 better (p = 0.01). Rank
+  fusion gives every path an equal vote, and the graph's ranking is a weak one; as with
+  the file name and path in plain `rrf`, a weak path with an equal vote pulls the fusion
+  down.
+- **Alone, the graph is a narrow path.** 0.224 NDCG@10, near the file name's 0.202, with a
+  relevant page in the top ten for 20 of the 50 questions. It does best on term questions
+  (0.461), which name a glossary term by construction, and worst on paraphrases (0.107)
+  and identifiers (0.138).
+- **The ablation of `weights+graph`, as a description.** Switching the graph off gives back
+  `weights` exactly (0.622), a check that the two routes agree. Section titles and full text
+  still carry the ranking (0.117 and 0.099 lower without them). With the graph on, the
+  profiles begin to matter: without `precise` the mean falls by 0.029 (17 questions worse,
+  10 better), and without `multi`, one of the two profiles that give the graph twice
+  `precise`'s weight, it rises to 0.619 (8 better, 3 worse).
+
+The held-out run (rule 4's two comparisons are the two rows of its "Pairs compared"
+section), pinned before it runs:
+
+```
+bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-2.json --half heldout --db data/k8s-zh.db --unit-share 1 --graph --rrf-paths section,fts --rrf-paths section,fts,graph --pair weights+graph@0.5,weights@0.5 --pair rrf:section+fts+graph@1,rrf:section+fts@1 --ablate --detail
+```
+
 **First round, held-out half (19 questions).** The second round settles two of its open
 points: the weights do beat rank fusion, and combining beats section titles alone. Run
 once, after the choices below were committed, with the bigram query analysis that was configured then (fingerprint
@@ -871,8 +978,9 @@ query
   │                             abbreviation expansion [design]
   ▼
 five parallel paths ──────────► per-file match rates across six dimensions
-  filename · path · section ·   filename, path, section, full text and vector
-  full-text · vector · graph    (local model, opt-in) [built]; graph [design]
+  filename · path · section ·   filename, path, section, full text, vector (local
+  full-text · vector · graph    model) and graph (the corpus's glossary) [built];
+                                vector and graph opt-in
   │
   ▼
 four scoring strategies ──────► each strategy scores every file independently,
@@ -940,17 +1048,17 @@ src/bodycraft/
   ingest.py     Markdown walk, markup cleaning, sections, chunking             [built]
   fts.py        full-text lookup for Chinese, English and mixed text           [built]
   query.py      rule-based query analysis; Chinese by jieba or bigram pieces   [built]
-  retrieve.py   the four literal paths, merged with the vector path's rates    [built]
-                entity-graph path, entity tagging                              [design]
+  retrieve.py   the four literal paths, merged with the vector and graph rates [built]
   vector.py     embed chunks once, cosine of each file's best chunk            [built]
+  graph.py      entities from the corpus's glossary, links from its tags       [built]
   score.py      four strategies and the cross-strategy merge                   [built]
   search.py     the pipeline, hot-reloaded weights, the search log             [built]
-  cli.py        commands: index, embed, search, labels, split, eval, tune      [built]
+  cli.py        commands: index, embed, graph, search, labels, split, eval,    [built]
+                tune
   metrics.py    NDCG, MRR, Hit@K, Precision@K                                  [built]
   labels.py     the label file: parse strictly, fingerprint the confirmed part [built]
   evaluate.py   the split, single paths, rank fusion, pairs, ablation          [built]
   tune.py       random stage, then genetic algorithm; cross-validated          [built]
-  ablate.py     path-off ablations                                             [design]
 eval/k8s-zh/    questions.md (labels), split.json, split-2.json, results/       [built]
                 draw-batch2.md: how batch 2's pages were drawn
                 search/: the weights files the weight search wrote
@@ -980,7 +1088,9 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] The vector path: a local model, pinned, off by default, with the rules for evaluating it fixed before its first run
 - [x] The vector path on the tuning half (instruction kept; path stays off in the shipped weights; fusion of section titles, full text and vector chosen)
 - [x] Report the vector path on the held-out half (it clearly lifts rank fusion; against the hand-set weights, ahead but unproven)
-- [ ] Entity-graph path
+- [x] The entity-graph path: the corpus's own glossary as entities, off by default, with the rules for evaluating it fixed before its first run
+- [x] The graph path on the tuning half (level with the hand-set weights, worse in rank fusion; it stays off)
+- [ ] Report the graph path on the held-out half
 - [x] Weight search: a random stage, then a genetic algorithm, five seeds, cross-validated on the tuning half (its gain does not survive cross-validation; the hand-set weights stay)
 - [x] Report the searched weights on the held-out half (with the vector path they beat the configured weights, most of it from turning the path on; neither search clearly beats rank fusion)
 - [x] Ablation on the tuning half (section titles and full text earn their place; file name, file path and three of the four profiles are not shown to; nothing changes)

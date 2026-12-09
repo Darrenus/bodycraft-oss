@@ -223,7 +223,7 @@ def test_embed_then_eval_and_search_with_the_vector_path(tmp_path):
     raw = json.loads(REPO_CONFIG.read_text(encoding="utf-8"))
     config.write_text(json.dumps({**raw, "vector": True}), encoding="utf-8")
     code, out = run("search", "持久卷的访问模式", "--db", db, "--config", str(config), "--no-log")
-    assert code == 0 and " vec  file" in out and "the graph path is not built" in out
+    assert code == 0 and " vec  file" in out and "the graph path is off in this weights file and contributes 0" in out
     empty = str(tmp_path / "empty.db")
     run("index", str(CORPUS), "--db", empty)
     code, out = run("search", "持久卷", "--db", empty, "--config", str(config), "--no-log")
@@ -268,3 +268,50 @@ def test_tune_writes_weights_files_once_and_eval_scores_them(tmp_path):
     assert code == 2 and "run with --vector" in out
     code, out = run(*tune[:-1], str(tmp_path / "other"), "--folds", "9")
     assert code == 2 and "folds" in out
+
+
+GRAPH_LABELS = (
+    "## q01 · term · [x] confirmed\n持久卷是什么\n- 2 concepts/storage/persistent-volumes.md\n\n"
+    "## q02 · howto · [x] confirmed\nHPA 怎么扩缩\n- 2 concepts/workloads/autoscaling/horizontal-pod-autoscale.md\n\n"
+    "## q03 · term · [x] confirmed\nPod 是什么\n- 2 concepts/workloads/pods/_index.md\n\n"
+    "## q04 · howto · [x] confirmed\n怎么用 GVR\n- 2 reference/glossary/group-version-resource.md\n"
+)
+
+
+def test_graph_then_eval_and_search_with_the_graph_path(tmp_path):
+    from test_graph import write_corpus
+
+    corpus = write_corpus(tmp_path / "docs")
+    db = str(tmp_path / "graph.db")
+    code, out = run("graph", str(corpus), "--db", db)
+    assert code == 2 and "no index" in out
+    run("index", str(corpus), "--db", db)
+    labels, split = tmp_path / "labels.md", tmp_path / "split.json"
+    labels.write_text(GRAPH_LABELS, encoding="utf-8")
+    run("split", str(labels), "--out", str(split), "--seed", "5")
+    base = ("eval", str(labels), "--split", str(split), "--db", db, "--unit-share", "0.5")
+
+    code, out = run(*base, "--graph")
+    assert code == 2 and "no entity graph" in out
+    code, out = run(*base, "--rrf-paths", "section,graph")
+    assert code == 2 and "needs --graph" in out
+    code, out = run("graph", str(tmp_path / "nowhere"), "--db", db)
+    assert code == 1 and "not a directory" in out
+
+    code, out = run("graph", str(corpus), "--db", db)
+    assert code == 0, out
+    assert "entities      4 glossary entries" in out and "unknown tags  2: gvr, no-such-term" in out
+    assert "no home page  1 entries" in out
+
+    code, out = run(*base, "--graph", "--rrf-paths", "section,fts,graph", "--ablate", "--pair", "weights+graph@0.5,weights@0.5")
+    assert code == 0, out
+    assert "- graph: 4 linked entities" in out
+    assert "| graph | – |" in out and "| weights+graph | 0.5 |" in out and "| section+fts+graph | 0.5 |" in out
+    assert "| weights+graph | graph | path | " in out and "| weights+graph u=0.5 | weights u=0.5 |" in out
+
+    config = tmp_path / "graph-on.json"
+    config.write_text(json.dumps({**json.loads(REPO_CONFIG.read_text(encoding="utf-8")), "graph": True}), encoding="utf-8")
+    code, out = run("search", "持久卷", "--db", db, "--config", str(config), "--no-log")
+    assert code == 0 and "grph  file" in out and "the vector path is off in this weights file and contributes 0" in out
+    code, out = run("search", "持久卷", "--db", db, "--no-log")
+    assert code == 0 and "grph" not in out and "the vector path and the graph path are off" in out
