@@ -977,6 +977,53 @@ does not show: this is still one corpus and one reviewer, and the labels were dr
 the same model as the earlier batches, so a reading of the pages shared across batches is
 not ruled out.
 
+**Batch 4: one comparison, sized to settle it.** Batch 3 left one gap close to settled.
+Added to the hand-set weights, the vector path was ahead on both sets no choice was made on
+(26 questions better and 16 worse on the held-out half, 35 and 16 on batch 3), each time as
+a description. Batch 4 is a test set of 100 questions written to test that one comparison,
+with the decision it settles fixed now. The size was worked out before the draw: with each
+question better, the same or worse in the proportions of the two sets pooled (61, 14 and 32
+of 107), a simulated sign test (4,000 runs) at p < 0.05 finds the gap with probability 0.57
+at 60 questions, 0.80 at 100 and 0.94 at 150; with the held-out half's proportions alone it
+would be 0.55 at 100. The comparison is tested because it looked good, so these figures
+lean optimistic.
+
+- **Pages.** `scripts/draw_targets.py` with seed 20261210 (the date, set before the draw),
+  run once on the label file as it stands with 160 questions; 306 pages can be drawn.
+  Quotas: 20 questions of each type. Otherwise as for batch 3: pages are taken in drawn
+  order, each gets one question of a type that suits it, preferring types with more quota
+  left, and a page is skipped only when it repeats a need already asked; every page looked
+  at is logged in `eval/k8s-zh/draw-batch4.md`.
+- **Drafting and review** as for batch 3. No batch-4 question is run through bodycraft
+  before its labels are frozen, and a question dropped in review is not replaced.
+- **Split.** Every confirmed batch-4 question goes into the held-out half (`bodycraft split
+  --extend split-3.json --into heldout`, giving `split-4.json`), and batch 4 is evaluated
+  on its own (`--only-new`).
+- **One comparison, fixed now:** `weights+vector@0.5` against `weights@0.5`, a two-sided
+  sign test on the questions each one wins; p below 0.05 counts. It is the only
+  comparison, so no correction applies.
+- **What it decides, fixed now.** This is one candidate named before the draw, not a
+  choice among options seen on this batch. If `weights+vector` is better past the
+  threshold, the repository ships `config/strategy_weights.vector.json`: the shipped
+  weights unchanged, with `"vector": true`, as the configuration for anyone who installs
+  the vector extra. The default weights file keeps the path off, because the base install
+  must run without a model (see [Design constraints](#design-constraints)). Otherwise the
+  path stays off everywhere, and the README says the hand-set weights are not shown to
+  make use of it.
+- **Descriptions, with their power stated now:** dropping `semantic` from `weights+vector`
+  (from the pooled 48, 28 and 31 of 107, 0.41 at 100 questions, so a level result will mean
+  "not shown"); `weights:searched-vector` against `weights+vector`, level on batch 3; and
+  the four findings batch 3 replicated, reported a third time. The graph path is left out:
+  on three sets it was level with the weights and harmful in rank fusion, and nothing in
+  batch 4 is aimed at it.
+
+The run, pinned before the draw (its first pair is the comparison; the other six are
+descriptions):
+
+```
+bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-4.json --half heldout --only-new --db data/k8s-zh.db --unit-share 0.75,1 --vector --rrf-paths section,fts --rrf-paths section,fts,vector --weights searched-vector=eval/k8s-zh/search/vector-best.json --ablate --pair weights+vector@0.5,weights@0.5 --pair weights+vector-semantic@0.5,weights+vector@0.5 --pair weights:searched-vector,weights+vector@0.5 --pair rrf:section+fts+vector@1,rrf:section+fts@1 --pair weights@0.5,rrf@0.5 --pair weights-section@0.5,weights@0.5 --pair weights-fts@0.5,weights@0.5 --detail
+```
+
 **First round, held-out half (19 questions).** The second round settles two of its open
 points: the weights do beat rank fusion, and combining beats section titles alone. Run
 once, after the choices below were committed, with the bigram query analysis that was configured then (fingerprint
@@ -1220,6 +1267,7 @@ eval/k8s-zh/    questions.md (labels), split.json, split-2.json, split-3.json,  
                 results/
                 draw-batch2.md: how batch 2's pages were drawn
                 draw-batch3.md: how batch 3's pages were drawn
+                draw-batch4.md: how batch 4's pages were drawn
                 search/: the weights files the weight search wrote
 tests/          one test module per source module; fixtures/corpus is a six-file sample
 ```
@@ -1251,6 +1299,7 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] The graph path on the tuning half (level with the hand-set weights, worse in rank fusion; it stays off)
 - [x] Report the graph path on the held-out half (level with the hand-set weights again; worse in rank fusion on both halves)
 - [x] Batch 3: 58 questions on freshly drawn pages, a test set run once (rules and run fixed before the draw; the four large findings replicate, the small gaps stay open)
+- [ ] Batch 4: 100 questions on freshly drawn pages, sized to test the vector path added to the hand-set weights (rules, run and the decision fixed before the draw)
 - [x] Weight search: a random stage, then a genetic algorithm, five seeds, cross-validated on the tuning half (its gain does not survive cross-validation; the hand-set weights stay)
 - [x] Report the searched weights on the held-out half (with the vector path they beat the configured weights, most of it from turning the path on; neither search clearly beats rank fusion)
 - [x] Ablation on the tuning half (section titles and full text earn their place; file name, file path and three of the four profiles are not shown to; nothing changes)
