@@ -35,7 +35,9 @@ topics were drawn at random (see the note at the start of batch 2). q101–q160 
 set written after the held-out half had been reported on six times; its topics were drawn
 the same way (see the note at the start of batch 3). q161–q260 are batch 4, a test set of
 100 questions sized to test one comparison; its topics were drawn the same way (see the note
-at the start of batch 4).
+at the start of batch 4). q261–q410 are batch 5, a test set of 150 questions sized to
+test two candidates batch 4 pointed to; its topics were drawn the same way (see the note at
+the start of batch 5).
 
 ## q01 · term · [x] confirmed
 污点和容忍度是什么？
@@ -1661,3 +1663,769 @@ DRA 的标准设备属性 resource.kubernetes.io/numaNode、pciBusID 表示什�
 ## q260 · identifier · [x] confirmed
 KYAML 格式里对象用 {}、数组用 []、字符串必须加双引号，这和普通的 YAML 写法有什么不同？
 - 2 reference/encodings/kyaml.md KYAML 参考
+
+# Batch 5: q261–q410
+
+**Why.** Batch 4 settled its one comparison and pointed to two candidates: dropping the
+`semantic` profile with the vector path on, and `unit_share` 0.75 for the hand-set weights.
+Batch 5 is a test set of 150 questions sized to test both (README, "Batch 5"). Every
+confirmed batch-5 question goes into the held-out half and is evaluated on its own.
+
+**How the topics were chosen.** As for batches 3 and 4, by `scripts/draw_targets.py`, here
+with seed 202612105, run once on this file as it stood with 260 questions; 203 pages could
+be drawn. Quotas, fixed before the draw: 30 of each type. Pages were taken in drawn order;
+each got one question that it answers, of a type that suits it, preferring types with more
+quota left. A page was skipped when it repeated a need already asked, and got no question
+when it suited only types whose quota was full. `draw-batch5.md` lists the outcome for each
+page looked at.
+
+**How the labels were made.** As for batches 2 to 4: drafted by the model from the drawn
+page, page titles, the folder structure and the pages the drawn page links to, without
+running bodycraft. The drawn page is graded 2 in its question, and pages that include it
+are graded as a reader sees them. Review follows the rules above, and a question dropped in
+review is not replaced, so the review cannot steer which pages the batch covers.
+
+**Review record.** Not reviewed yet.
+
+## q261 · howto · [x] confirmed
+怎么在集群里启用动态资源分配（DRA），装好设备驱动并创建 DeviceClass？
+- 2 tasks/configure-pod-container/assign-resources/set-up-dra-cluster.md 在集群中安装 DRA
+- 1 tasks/configure-pod-container/assign-resources/allocate-devices-dra.md 使用 DRA 为工作负载分配设备
+- 1 concepts/resource-management/dynamic-resource-allocation/_index.md 动态资源分配
+
+## q262 · paraphrase · [x] confirmed
+想让几条准入规则在 API 服务器一启动就生效，而且谁都没法通过 API 把它们删掉或改掉，能做到吗？
+- 2 reference/access-authn-authz/manifest-admission-control.md 基于清单的准入控制
+- 1 reference/access-authn-authz/extensible-admission-controllers.md 动态准入控制
+- 1 reference/access-authn-authz/validating-admission-policy.md 验证准入策略（ValidatingAdmissionPolicy）
+
+## q263 · identifier · [x] confirmed
+PodGroup 的 spec.schedulingPolicy 里 basic 和 gang 两种策略怎么写，有什么区别？
+- 2 concepts/workloads/workload-api/policies.md PodGroup 调度策略
+- 1 concepts/scheduling-eviction/gang-scheduling.md 编组调度（Gang Scheduling）
+- 1 concepts/scheduling-eviction/podgroup-scheduling.md PodGroup 调度
+- 1 concepts/workloads/podgroup-api/_index.md PodGroup API
+
+## q264 · term · [x] confirmed
+巨页（HugePage）是什么，Pod 怎么申请使用巨页，有哪些限制？
+- 2 tasks/manage-hugepages/scheduling-hugepages.md 管理巨页（HugePage）
+- 1 concepts/configuration/manage-resources-containers.md 为 Pod 和容器管理资源
+
+## q265 · paraphrase · [x] confirmed
+公司有不少 Windows 程序，能不能和 Linux 程序放在同一个 Kubernetes 集群里管，有哪些做不到的？
+- 2 concepts/windows/intro.md Kubernetes 中的 Windows 容器
+- 1 concepts/windows/user-guide.md 在 Kubernetes 中运行 Windows 容器的指南
+
+## q266 · term · [x] confirmed
+Kubernetes 的弃用策略是什么，一个 API 版本被标为弃用以后还会保留多久？
+- 2 reference/deprecation-policy.md Kubernetes 弃用策略
+- 1 reference/using-api/deprecation-guide.md 已弃用 API 的迁移指南
+- 1 reference/using-api/_index.md API 概述
+
+## q267 · identifier · [x] confirmed
+怎么用 KubeSchedulerConfiguration 文件给 kube-scheduler 配置多个调度模板（profiles），再让 Pod 用 schedulerName 选择？
+- 2 reference/scheduling/config.md 调度器配置
+- 1 tasks/extend-kubernetes/configure-multiple-schedulers.md 配置多个调度器
+- 1 concepts/scheduling-eviction/scheduling-framework.md 调度框架
+
+## q268 · troubleshoot · [x] confirmed
+流量高峰时新扩出来的 Pod 总要 Pending 好一阵，等集群加完节点才跑起来，能不能提前留出空位？
+- 2 tasks/administer-cluster/node-overprovisioning.md 为集群超配节点容量
+- 1 concepts/scheduling-eviction/pod-priority-preemption.md Pod 优先级和抢占
+
+## q269 · howto · [x] confirmed
+怎么用 StatefulSet 和无头 Service 在 Kubernetes 上部署一个 Cassandra 数据库集群？
+- 2 tutorials/stateful-application/cassandra.md 示例：使用 StatefulSet 部署 Cassandra
+- 1 concepts/workloads/controllers/statefulset.md StatefulSet
+
+## q270 · term · [x] confirmed
+DRA 里的可分区设备和可消耗容量是什么，分别解决什么问题？
+- 2 concepts/resource-management/dynamic-resource-allocation/dra-features.md DRA 特性
+- 1 concepts/resource-management/dynamic-resource-allocation/_index.md 动态资源分配
+
+## q271 · troubleshoot · [x] confirmed
+用 kubectl scale 手动改了 Deployment 的副本数，过一会儿又被改回去了，这是为什么？
+- 2 tasks/run-application/scale-deployment.md 手动水平扩缩 Deployment
+- 1 concepts/workloads/autoscaling/horizontal-pod-autoscale.md Pod 水平自动扩缩
+
+## q272 · paraphrase · [x] confirmed
+电脑上装的 kubectl 比集群新了好几个版本，还能放心用吗？
+- 2 concepts/overview/kubectl.md kubectl 命令行工具
+- 1 tasks/tools/install-kubectl-linux.md 在 Linux 系统中安装并设置 kubectl
+- 1 tasks/tools/install-kubectl-macos.md 在 macOS 系统上安装和设置 kubectl
+
+## q273 · howto · [x] confirmed
+怎么用 kubeadm 搭一个允许节点使用交换内存的集群，节点上的 swap 和 kubelet 要怎么配置？
+- 2 tutorials/cluster-management/provision-swap-memory.md 在 Kubernetes 节点上配置交换内存
+- 1 reference/node/swap-behavior.md Linux 节点的交换（Swap）行为
+
+## q274 · troubleshoot · [x] confirmed
+滚动更新时旧 Pod 一进入终止状态，正在处理的连接就断了，怎么让它先把已有连接处理完？
+- 2 tutorials/services/pods-and-endpoint-termination-flow.md 探索 Pod 及其端点的终止行为
+- 1 concepts/workloads/pods/pod-lifecycle.md Pod 的生命周期
+- 1 concepts/services-networking/endpoint-slices.md EndpointSlice
+
+## q275 · identifier · [x] confirmed
+Kubernetes 集群的 DNS 插件现在推荐用 CoreDNS 吗，kubeadm 会默认把它装上吗？
+- 2 tasks/access-application-cluster/configure-dns-cluster.md 为集群配置 DNS
+- 1 tasks/administer-cluster/dns-custom-nameservers.md 自定义 DNS 服务
+- 1 concepts/services-networking/dns-pod-service.md Service 与 Pod 的 DNS
+
+## q276 · troubleshoot · [x] confirmed
+Windows 节点上的 Pod 里 ping 不通集群外的地址，是网络坏了吗？
+- 2 tasks/debug/debug-cluster/windows.md Windows 调试技巧
+- 1 concepts/services-networking/windows-networking.md Windows 网络
+
+## q277 · identifier · [x] confirmed
+NodePort 和 LoadBalancer 类型的 Service 怎么用 externalTrafficPolicy: Local 保留客户端的源 IP？
+- 2 tutorials/services/source-ip.md 使用源 IP
+- 1 tasks/access-application-cluster/create-external-load-balancer.md 创建外部负载均衡器
+- 1 reference/networking/virtual-ips.md 虚拟 IP 和服务代理
+
+## q278 · howto · [x] confirmed
+怎么暂停一个 Deployment 的上线，趁暂停攒几处改动，再一次性恢复上线？
+- 2 tasks/run-application/update-deployment-rolling.md 更新 Deployment 而不中断服务
+- 1 concepts/workloads/controllers/deployment.md Deployments
+
+## q279 · term · [x] confirmed
+cgroup 驱动是什么，cgroupfs 和 systemd 两种驱动有什么区别，为什么 kubelet 和容器运行时要用同一种？
+- 2 setup/production-environment/container-runtimes.md 容器运行时
+- 1 concepts/architecture/cgroups.md 关于 CGroup v2
+
+## q280 · paraphrase · [x] confirmed
+管理集群里的对象，是直接敲命令、拿 YAML 文件去 create，还是用 apply 让系统自己对比改动，各有什么讲究？
+- 2 concepts/overview/working-with-objects/object-management.md Kubernetes 对象管理
+- 1 tasks/manage-kubernetes-objects/declarative-config.md 使用配置文件对 Kubernetes 对象进行声明式管理
+- 1 tasks/manage-kubernetes-objects/imperative-config.md 使用配置文件对 Kubernetes 对象进行命令式管理
+- 1 tasks/manage-kubernetes-objects/imperative-command.md 使用指令式命令管理 Kubernetes 对象
+
+## q281 · howto · [x] confirmed
+怎么防止容器里的程序让节点自动加载一些不需要的内核模块？
+- 2 tasks/administer-cluster/securing-a-cluster.md 保护集群
+
+## q282 · identifier · [x] confirmed
+怎么在节点上用 crictl pods、crictl ps 和 crictl logs 直接查看 Pod、容器和容器日志？
+- 2 tasks/debug/debug-cluster/crictl.md 使用 crictl 对 Kubernetes 节点进行调试
+
+## q283 · paraphrase · [x] confirmed
+容器里的程序怎么知道自己的主机名、跑在哪个 Pod 里，以及集群里有哪些 Service？
+- 2 concepts/containers/container-environment.md 容器环境
+- 1 concepts/workloads/pods/downward-api.md Downward API
+- 1 tasks/inject-data-application/downward-api-volume-expose-pod-information.md 通过文件将 Pod 信息呈现给容器
+
+## q284 · identifier · [x] confirmed
+启用 API 聚合层时，kube-apiserver 要配哪些参数，比如 --requestheader-client-ca-file 和 --proxy-client-cert-file？
+- 2 tasks/extend-kubernetes/configure-aggregation-layer.md 配置聚合层
+- 1 concepts/extend-kubernetes/api-extension/apiserver-aggregation.md Kubernetes API 聚合层
+- 1 tasks/extend-kubernetes/setup-extension-api-server.md 安装一个扩展的 API server
+
+## q285 · troubleshoot · [x] confirmed
+装了一个准入 Webhook 以后，Webhook 服务一挂，集群里连 Pod 都创建不了，怎么避免？
+- 2 reference/access-authn-authz/extensible-admission-controllers.md 动态准入控制
+- 1 reference/access-authn-authz/admission-controllers.md Kubernetes 中的准入控制
+- 1 concepts/cluster-administration/admission-webhooks-good-practices.md Admission Webhook 良好实践
+
+## q286 · howto · [x] confirmed
+怎么让 Init 容器生成一个文件，再把文件里的值设成主容器的环境变量？
+- 2 tasks/inject-data-application/define-environment-variable-via-file.md 使用 Init 容器定义环境变量值
+- 1 tasks/inject-data-application/define-environment-variable-container.md 为容器设置环境变量
+
+## q287 · term · [x] confirmed
+Kubernetes 支持的几种身份认证机制各有什么风险，生产集群推荐用哪种？
+- 2 concepts/security/hardening-guide/authentication-mechanisms.md 加固指南 - 身份认证机制
+- 1 reference/access-authn-authz/authentication.md 用户认证
+
+## q288 · troubleshoot · [x] confirmed
+在 kubelet 的配置目录里放了几个配置片段，结果有的设置没生效，多份配置是按什么顺序合并的？
+- 2 tasks/administer-cluster/kubelet-config-file.md 通过配置文件设置 kubelet 参数
+- 1 reference/node/kubelet-config-directory-merging.md kubelet 配置目录合并
+
+## q289 · paraphrase · [x] confirmed
+清单文件按目录分了好几层，能不能一条 kubectl 命令就把整个目录树里的资源都创建出来？
+- 2 concepts/workloads/management.md 管理工作负载
+
+## q290 · troubleshoot · [x] confirmed
+用同一个虚拟机模板克隆出几台机器装 kubeadm，结果安装失败，可能是什么原因？
+- 2 setup/production-environment/tools/kubeadm/install-kubeadm.md 安装 kubeadm
+- 1 setup/production-environment/tools/kubeadm/troubleshooting-kubeadm.md 对 kubeadm 进行故障排查
+
+## q291 · howto · [x] confirmed
+怎么把一个已经在用的 PersistentVolume 的访问模式从 ReadWriteOnce 改成 ReadWriteOncePod？
+- 2 tasks/administer-cluster/change-pv-access-mode-readwriteoncepod.md 将 PersistentVolume 的访问模式更改为 ReadWriteOncePod
+- 1 concepts/storage/persistent-volumes.md 持久卷
+
+## q292 · identifier · [x] confirmed
+用 kubeadm init 建集群时，怎么在 ClusterConfiguration 里用 extraArgs 给 kube-apiserver 加启动参数？
+- 2 setup/production-environment/tools/kubeadm/control-plane-flags.md 使用 kubeadm API 定制组件
+- 1 reference/config-api/kubeadm-config.v1beta4.md kubeadm 配置 (v1beta4)
+- 1 tasks/administer-cluster/kubeadm/kubeadm-reconfigure.md 重新配置 kubeadm 集群
+
+## q293 · paraphrase · [x] confirmed
+以前用 PodSecurityPolicy 写的那些限制，换成现在的 Pod 安全标准，各自落在哪一档？
+- 2 reference/access-authn-authz/psp-to-pod-security-standards.md 从 PodSecurityPolicy 映射到 Pod 安全性标准
+- 1 tasks/configure-pod-container/migrate-from-psp.md 从 PodSecurityPolicy 迁移到内置的 PodSecurity 准入控制器
+- 1 concepts/security/pod-security-standards.md Pod 安全性标准
+
+## q294 · howto · [x] confirmed
+怎么部署 Kubernetes Dashboard，再通过 kubectl proxy 在浏览器里打开它？
+- 2 tasks/access-application-cluster/web-ui-dashboard.md 部署和访问 Kubernetes 仪表板（Dashboard）
+
+## q295 · term · [x] confirmed
+节点声明式特性是什么，节点上报的特性信息怎么帮控制面在混合版本的集群里做调度和校验？
+- 2 concepts/scheduling-eviction/node-declared-features.md 节点声明式特性
+
+## q296 · term · [x] confirmed
+Kubernetes 里没有表示普通用户的对象，那普通用户和服务账号分别是怎么通过认证的？
+- 2 reference/access-authn-authz/authentication.md 用户认证
+- 1 concepts/security/hardening-guide/authentication-mechanisms.md 加固指南 - 身份认证机制
+
+## q297 · identifier · [x] confirmed
+怎么用 kubectl get nodes -o wide 查看每个节点用的是哪种容器运行时？
+- 2 tasks/administer-cluster/migrating-from-dockershim/find-out-runtime-you-use.md 查明节点上所使用的容器运行时
+
+## q298 · term · [x] confirmed
+Kubernetes 由哪些组件组成，控制平面和每个节点上分别运行着什么？
+- 2 concepts/overview/components.md Kubernetes 组件
+- 1 concepts/architecture/_index.md Kubernetes 架构
+
+## q299 · paraphrase · [x] confirmed
+某个程序疯狂地请求 API 服务器，会不会把别人的请求都挤掉，Kubernetes 有什么保护？
+- 2 concepts/cluster-administration/flow-control.md API 优先级和公平性
+- 1 reference/debug-cluster/flow-control.md 流控
+
+## q300 · identifier · [x] confirmed
+Service 的 protocol 字段能填哪些协议，SCTP 和 UDP 都支持吗？
+- 2 reference/networking/service-protocols.md Service 所用的协议
+- 1 concepts/services-networking/service.md 服务（Service）
+
+## q301 · term · [x] confirmed
+存储版本是什么，它和 API 版本有什么关系，为什么会影响静态加密？
+- 2 concepts/overview/working-with-objects/storage-version.md 存储版本
+- 1 tasks/manage-kubernetes-objects/storage-version-migration.md 使用存储版本迁移功能来迁移 Kubernetes 对象
+
+## q302 · paraphrase · [x] confirmed
+同一个 Pod 里的边车容器想看到主容器的进程，还要给它发信号，能做到吗？
+- 2 tasks/configure-pod-container/share-process-namespace.md 在 Pod 中的容器之间共享进程命名空间
+
+## q303 · howto · [x] confirmed
+怎么用 kubeadm 创建一个 IPv4/IPv6 双协议栈的集群？
+- 2 setup/production-environment/tools/kubeadm/dual-stack-support.md 使用 kubeadm 支持双协议栈
+- 1 concepts/services-networking/dual-stack.md IPv4/IPv6 双协议栈
+- 1 tasks/network/validate-dual-stack.md 验证 IPv4/IPv6 双协议栈
+
+## q304 · troubleshoot · [x] confirmed
+Job 里的程序遇到重试也没用的错误，以特定退出码退出，却还是一遍遍重试到 backoffLimit 用完，怎么让它立刻失败？
+- 2 tasks/job/pod-failure-policy.md 使用 Pod 失效策略处理可重试和不可重试的 Pod 失效
+- 1 concepts/workloads/controllers/job.md Job
+
+## q305 · term · [x] confirmed
+Kubernetes 里有哪几种自动扩缩工作负载的方式，水平扩缩和垂直扩缩有什么区别？
+- 2 concepts/workloads/autoscaling.md 自动扩缩工作负载
+- 1 concepts/workloads/autoscaling/horizontal-pod-autoscale.md Pod 水平自动扩缩
+
+## q306 · howto · [x] confirmed
+怎么向 Kubernetes 项目报告一个安全漏洞？
+- 2 reference/issues-security/security.md Kubernetes 安全和信息披露
+- 1 reference/issues-security/official-cve-feed.md 官方 CVE 订阅源
+
+## q307 · identifier · [x] confirmed
+在 Pod 的 spec.resources 里怎么写 Pod 级别的 CPU 和内存请求与限制，和容器级别的设置同时存在时怎么算？
+- 2 tasks/configure-pod-container/assign-pod-level-resources.md 分配 Pod 级别 CPU 和内存资源
+- 1 concepts/configuration/manage-resources-containers.md 为 Pod 和容器管理资源
+
+## q308 · paraphrase · [x] confirmed
+想限制某个 Pod 进出的网络带宽，Kubernetes 自己能做到吗？
+- 2 concepts/extend-kubernetes/compute-storage-net/network-plugins.md 网络插件
+
+## q309 · troubleshoot · [x] confirmed
+只给容器设了 CPU 限制、没设 CPU 请求，结果 Pod 占的请求量比预想的大，调度不上去，这是为什么？
+- 2 tasks/configure-pod-container/assign-cpu-resource.md 为容器和 Pods 分配 CPU 资源
+- 1 concepts/configuration/manage-resources-containers.md 为 Pod 和容器管理资源
+
+## q310 · howto · [x] confirmed
+怎么用 Kustomize 的基准（base）和覆盖（overlay），让开发和生产环境共用一套清单、只改不同的部分？
+- 2 tasks/manage-kubernetes-objects/kustomization.md 使用 Kustomize 对 Kubernetes 对象进行声明式管理
+
+## q311 · identifier · [x] confirmed
+kustomization.yaml 里的 secretGenerator 怎么写，才能从文件或字面值生成 Secret？
+- 2 tasks/configmap-secret/managing-secret-using-kustomize.md 使用 Kustomize 管理 Secret
+- 1 tasks/manage-kubernetes-objects/kustomization.md 使用 Kustomize 对 Kubernetes 对象进行声明式管理
+
+## q312 · term · [x] confirmed
+Pod 安全性准入的 enforce、audit、warn 三种模式有什么区别，违反了策略分别会怎样？
+- 2 concepts/security/pod-security-admission.md Pod 安全性准入
+- 1 tasks/configure-pod-container/enforce-standards-namespace-labels.md 使用名字空间标签来实施 Pod 安全性标准
+- 1 concepts/security/pod-security-standards.md Pod 安全性标准
+
+## q313 · identifier · [x] confirmed
+怎么在 securityContext 里用 appArmorProfile 字段给容器指定 AppArmor 配置文件？
+- 2 tutorials/security/apparmor.md 使用 AppArmor 限制容器对资源的访问
+- 1 concepts/security/linux-kernel-security-constraints.md 针对 Pod 和容器的 Linux 内核安全约束
+- 1 tasks/configure-pod-container/security-context.md 为 Pod 或容器配置安全上下文
+
+## q314 · troubleshoot · [x] confirmed
+用 kubectl apply --server-side 更新对象时报冲突，说有些字段归别的管理器所有，该怎么处理？
+- 2 reference/using-api/server-side-apply.md 服务器端应用（Server-Side Apply）
+
+## q315 · troubleshoot · [x] confirmed
+一个修改型准入 Webhook 和集群里的某个控制器反复改同一个对象，对象被没完没了地更新，怎么查出并避免这种循环？
+- 2 concepts/cluster-administration/admission-webhooks-good-practices.md Admission Webhook 良好实践
+- 1 reference/access-authn-authz/extensible-admission-controllers.md 动态准入控制
+
+## q316 · term · [x] confirmed
+CompositePodGroup 和它下面的子组之间是什么属主关系，创建时要按什么顺序？
+- 2 concepts/workloads/compositepodgroup-api/lifecycle.md CompositePodGroup 生命周期
+- 1 concepts/workloads/compositepodgroup-api/_index.md CompositePodGroup API
+
+## q317 · paraphrase · [x] confirmed
+一整组 Pod 要一起调度，节点上又没地方了，调度器会怎么挑别的 Pod 赶走，能不能尽量少赶几个？
+- 2 concepts/scheduling-eviction/workload-aware-preemption.md 工作负载感知的抢占
+- 1 concepts/workloads/workload-api/disruption-and-priority.md Pod 组干扰和优先级
+- 1 concepts/scheduling-eviction/pod-priority-preemption.md Pod 优先级和抢占
+
+## q318 · troubleshoot · [x] confirmed
+在 kubectl 的 -o jsonpath 里写正则表达式去匹配 Pod 名字，结果不行，是写法不对吗？
+- 2 reference/kubectl/jsonpath.md JSONPath 支持
+
+## q319 · paraphrase · [x] confirmed
+想把一个 Secret、一个 ConfigMap 和 Pod 自己的标签信息放进容器里的同一个目录，能做到吗？
+- 2 tasks/configure-pod-container/configure-projected-volume-storage.md 配置 Pod 使用投射卷作存储
+- 1 concepts/storage/projected-volumes.md 投射卷
+
+## q320 · identifier · [x] confirmed
+custom.metrics.k8s.io/v1beta2 API 返回的 MetricValue 里有哪些字段？
+- 2 reference/external-api/custom-metrics.v1beta2.md Kubernetes 自定义指标 (v1beta2)
+
+## q321 · howto · [x] confirmed
+怎么把自己写的调度器打包成 Deployment 跑在集群里，和默认调度器同时工作？
+- 2 tasks/extend-kubernetes/configure-multiple-schedulers.md 配置多个调度器
+
+## q322 · howto · [x] confirmed
+节点上已经发布了 example.com/dongle 这样的扩展资源，Pod 里的容器要怎么申请使用它？
+- 2 tasks/configure-pod-container/extended-resource.md 为容器分派扩展资源
+- 1 tasks/administer-cluster/extended-resource-node.md 为节点发布扩展资源
+- 1 concepts/configuration/manage-resources-containers.md 为 Pod 和容器管理资源
+
+## q323 · troubleshoot · [x] confirmed
+kubeadm upgrade apply 中途失败了，集群停在升级到一半的状态，怎么恢复？
+- 2 tasks/administer-cluster/kubeadm/kubeadm-upgrade.md 升级 kubeadm 集群
+- 1 reference/setup-tools/kubeadm/kubeadm-upgrade.md kubeadm upgrade
+
+## q324 · paraphrase · [x] confirmed
+Service 的流量能不能尽量留在客户端所在的可用区里，少走跨区网络？
+- 2 concepts/services-networking/topology-aware-routing.md 拓扑感知路由
+- 1 concepts/services-networking/service.md 服务（Service）
+
+## q325 · term · [x] confirmed
+节点状态里的地址、状况、容量与可分配、信息这几部分各记录什么，kubelet 又是怎么用心跳上报节点状态的？
+- 2 reference/node/node-status.md 节点状态
+- 1 concepts/architecture/nodes.md 节点
+
+## q326 · identifier · [x] confirmed
+kubeadm reset 分成哪几个阶段，能不能只单独运行其中的 cleanup-node 阶段？
+- 2 reference/setup-tools/kubeadm/kubeadm-reset-phase.md kubeadm reset phase
+- 1 reference/setup-tools/kubeadm/kubeadm-reset.md kubeadm reset
+
+## q327 · paraphrase · [x] confirmed
+kubelet 提供的 Pod 和容器资源用量指标，能不能不靠 cAdvisor，直接从容器运行时那里拿？
+- 2 reference/instrumentation/cri-pod-container-metrics.md CRI Pod 和容器指标
+
+## q328 · term · [x] confirmed
+卷属性类（VolumeAttributesClass）是什么，它和存储类有什么不同，能用来改已有卷的哪些属性？
+- 2 concepts/storage/volume-attributes-classes.md 卷属性类
+- 1 concepts/storage/storage-classes.md 存储类（StorageClass）
+- 1 concepts/storage/persistent-volumes.md 持久卷
+
+## q329 · howto · [x] confirmed
+怎么用节点级日志代理或者边车容器，把集群里所有容器的日志集中收集起来？
+- 2 concepts/cluster-administration/logging.md 日志架构
+
+## q330 · term · [x] confirmed
+PSI 压力阻塞信息指标是什么，里面的 some 和 full 有什么区别？
+- 2 reference/instrumentation/understand-psi-metrics.md 了解压力阻塞信息（PSI）指标
+
+## q331 · troubleshoot · [x] confirmed
+Pod 里写了调度组，可它引用的 PodGroup 还没创建，这个 Pod 会一直 Pending 吗？
+- 2 concepts/workloads/pods/scheduling-group.md 调度组
+- 1 concepts/workloads/podgroup-api/_index.md PodGroup API
+
+## q332 · paraphrase · [x] confirmed
+想在对象上记一些构建版本号、负责人联系方式之类的信息，又不打算拿来筛选对象，该写在哪里？
+- 2 concepts/overview/working-with-objects/annotations.md 注解
+- 1 concepts/overview/working-with-objects/labels.md 标签和选择算符
+
+## q333 · term · [x] confirmed
+云控制器管理器是什么，它里面的节点控制器、路由控制器和服务控制器分别做什么？
+- 2 concepts/architecture/cloud-controller.md 云控制器管理器
+- 1 tasks/administer-cluster/running-cloud-controller.md Kubernetes 云管理控制器
+
+## q334 · troubleshoot · [x] confirmed
+调用 Eviction API 驱逐 Pod 一直返回 429 Too Many Requests，驱逐卡住了，是什么原因？
+- 2 concepts/scheduling-eviction/api-eviction.md API 发起的驱逐
+- 1 tasks/run-application/configure-pdb.md 为应用程序设置干扰预算（Disruption Budget）
+
+## q335 · howto · [x] confirmed
+怎么用 kubectl set image 把 Deployment 里的应用更新到新镜像，再确认滚动更新已经完成？
+- 2 tutorials/kubernetes-basics/update/update-intro.md 执行滚动更新
+- 1 tasks/run-application/update-deployment-rolling.md 更新 Deployment 而不中断服务
+- 1 concepts/workloads/controllers/deployment.md Deployments
+
+## q336 · troubleshoot · [x] confirmed
+把 StatefulSet 的副本数改小了，Pod 却一个都没少，缩容为什么不生效？
+- 2 tasks/run-application/scale-stateful-set.md 扩缩 StatefulSet
+- 1 concepts/workloads/controllers/statefulset.md StatefulSet
+
+## q337 · paraphrase · [x] confirmed
+同一个 Pod 里一个容器生成文件，另一个容器要读出来用，两个容器之间怎么传文件？
+- 2 tasks/access-application-cluster/communicate-containers-same-pod-shared-volume.md 同 Pod 内的容器使用共享卷通信
+- 1 concepts/storage/volumes.md 卷
+
+## q338 · identifier · [x] confirmed
+容器 lifecycle 里的 postStart 和 preStop 回调怎么写，处理程序可以用 exec、httpGet 还是 sleep？
+- 2 concepts/containers/container-lifecycle-hooks.md 容器生命周期回调
+- 1 tasks/configure-pod-container/attach-handler-lifecycle-event.md 为容器的生命周期事件设置处理函数
+
+## q339 · term · [x] confirmed
+用户命名空间是什么，Pod 里的 UID 和 GID 是怎么映射到宿主机上的，对节点的文件系统有什么要求？
+- 2 concepts/workloads/pods/user-namespaces.md 用户命名空间
+- 1 tasks/configure-pod-container/user-namespaces.md 为 Pod 配置 user 名字空间
+
+## q340 · term · [x] confirmed
+容器运行时接口（CRI）是什么，kubelet 和容器运行时之间是怎么通信的？
+- 2 concepts/containers/cri.md 容器运行时接口（CRI）
+- 1 setup/production-environment/container-runtimes.md 容器运行时
+
+## q341 · howto · [x] confirmed
+怎么给 kube-apiserver 开启审计日志，并用审计策略决定记录哪些请求？
+- 2 tasks/debug/debug-cluster/audit.md 审计
+- 1 reference/config-api/apiserver-audit.v1.md kube-apiserver Audit 配置（v1）
+
+## q342 · identifier · [x] confirmed
+kubelet 设备插件 API 的 v1beta1 版本和哪些 Kubernetes 版本兼容？
+- 2 reference/node/device-plugin-api-versions.md Kubelet 设备管理器 API 版本
+- 1 concepts/extend-kubernetes/compute-storage-net/device-plugins.md 设备插件
+
+## q343 · paraphrase · [x] confirmed
+集群要扩到几千个节点，控制面、etcd 和各种插件分别要提前做哪些准备？
+- 2 setup/best-practices/cluster-large.md 大规模集群的注意事项
+
+## q344 · identifier · [x] confirmed
+怎么用 kubectl get 的 --sort-by 把 Pod 按重启次数排序，或者把事件按创建时间排序？
+- 2 reference/kubectl/quick-reference.md kubectl 快速参考
+- 1 reference/kubectl/jsonpath.md JSONPath 支持
+
+## q345 · paraphrase · [x] confirmed
+觉得 Ingress 不够用，想按请求头分流、让不同团队各管各的路由规则，有更新的 API 可以用吗？
+- 2 concepts/services-networking/gateway.md Gateway API
+- 1 concepts/services-networking/ingress.md Ingress
+
+## q346 · howto · [x] confirmed
+怎么在集群里部署节点问题检测器，把节点上的内核问题报告成节点状况和事件？
+- 2 tasks/debug/debug-cluster/monitor-node-health.md 节点健康监测
+- 1 concepts/architecture/nodes.md 节点
+
+## q347 · troubleshoot · [x] confirmed
+kube-system 里有个名字带着节点名后缀的 Pod，用 kubectl delete 删掉以后马上又出现了，为什么删不掉？
+- 2 concepts/workloads/pods/static-pods.md 静态 Pod
+- 1 tasks/configure-pod-container/static-pod.md 创建静态 Pod
+
+## q348 · identifier · [x] confirmed
+Kubernetes 各个组件的日志怎么用 -v 参数调详细级别，又怎么改成 JSON 格式输出？
+- 2 concepts/cluster-administration/system-logs.md 系统日志
+
+## q349 · troubleshoot · [x] confirmed
+Pod 的 PodReadyToStartContainers 状况一直是 False，说明它卡在哪一步了？
+- 2 concepts/workloads/pods/pod-condition.md Pod 状况
+- 1 concepts/workloads/pods/pod-lifecycle.md Pod 的生命周期
+
+## q350 · paraphrase · [x] confirmed
+Windows 容器想用只读的根文件系统、给卷设访问权限，这些在 Windows 节点上都支持吗？
+- 2 concepts/storage/windows-storage.md Windows 存储
+- 1 concepts/windows/intro.md Kubernetes 中的 Windows 容器
+
+## q351 · term · [x] confirmed
+集群跨多个可用区运行时，控制面、节点和持久卷分别是怎么按区处理的？
+- 2 setup/best-practices/multiple-zones.md 运行于多可用区环境
+- 1 concepts/scheduling-eviction/topology-spread-constraints.md Pod 拓扑分布约束
+
+## q352 · howto · [x] confirmed
+怎么写一个变更准入策略（MutatingAdmissionPolicy），在资源创建时自动给它加上标签？
+- 2 tutorials/cluster-management/admission-policies.md 探索验证与变更准入策略
+- 1 reference/access-authn-authz/mutating-admission-policy.md 变更性准入策略
+
+## q353 · term · [x] confirmed
+资源度量管道和完整度量管道有什么区别，什么情况下需要完整度量管道？
+- 2 tasks/debug/debug-cluster/resource-usage-monitoring.md 资源监控工具
+- 1 tasks/debug/debug-cluster/resource-metrics-pipeline.md 资源指标管道
+
+## q354 · identifier · [x] confirmed
+kubeadm upgrade apply 和 kubeadm upgrade node 各自分成哪些阶段？
+- 2 reference/setup-tools/kubeadm/kubeadm-upgrade-phase.md kubeadm upgrade phases
+- 1 reference/setup-tools/kubeadm/kubeadm-upgrade.md kubeadm upgrade
+
+## q355 · paraphrase · [x] confirmed
+Pod 因为节点不够一直 Pending 时，能不能让集群自动加机器，闲下来再把多余的节点收掉？
+- 2 concepts/cluster-administration/node-autoscaling.md Node 自动扩缩容
+- 1 tasks/administer-cluster/node-overprovisioning.md 为集群超配节点容量
+
+## q356 · identifier · [x] confirmed
+kube-state-metrics 的指标怎么用，比如用 kube_pod_status_ready 查出所有没就绪的 Pod？
+- 2 concepts/cluster-administration/kube-state-metrics.md Kubernetes 对象状态的指标
+- 1 concepts/cluster-administration/observability.md 可观测性
+
+## q357 · term · [x] confirmed
+Kubernetes 的可观测性分哪几块，指标、日志和链路追踪分别有哪些常用工具？
+- 2 concepts/cluster-administration/observability.md 可观测性
+
+## q358 · howto · [x] confirmed
+发现了 Kubernetes 本身的 bug（不是安全漏洞），该去哪里提交问题？
+- 2 reference/issues-security/issues.md Kubernetes 问题追踪
+
+## q359 · paraphrase · [x] confirmed
+节点上的 Pod 访问某个 Service 时，能不能只连本节点上的后端 Pod，不跨节点转发？
+- 2 concepts/services-networking/service-traffic-policy.md 服务内部流量策略
+- 1 concepts/services-networking/service.md 服务（Service）
+
+## q360 · troubleshoot · [x] confirmed
+在容器的 args 里想引用环境变量，或者想用管道、重定向，结果命令没按预期执行，该怎么写？
+- 2 tasks/inject-data-application/define-command-argument-container.md 为容器设置启动时要执行的命令和参数
+- 1 tasks/inject-data-application/define-environment-variable-container.md 为容器设置环境变量
+
+## q361 · identifier · [x] confirmed
+加固 kube-scheduler 时，profiling 和 bind-address 这些设置应该怎么改，为什么？
+- 2 concepts/security/hardening-guide/scheduler.md 加固指南 - 调度器配置
+- 1 reference/config-api/kube-scheduler-config.v1.md kube-scheduler 配置 (v1)
+
+## q362 · howto · [x] confirmed
+怎么只给某一个命名空间打上标签，让它强制执行 baseline 标准，同时对不符合 restricted 的 Pod 发出警告？
+- 2 tutorials/security/ns-level-pss.md 在名字空间级别应用 Pod 安全标准
+- 1 tasks/configure-pod-container/enforce-standards-namespace-labels.md 使用名字空间标签来实施 Pod 安全性标准
+- 1 concepts/security/pod-security-admission.md Pod 安全性准入
+
+## q363 · troubleshoot · [x] confirmed
+Pod 一直不调度，kubectl get 显示它的状态是 SchedulingGated，这是怎么回事，怎么让它开始调度？
+- 2 concepts/scheduling-eviction/pod-scheduling-readiness.md Pod 调度就绪态
+
+## q364 · term · [x] confirmed
+Node 鉴权模式是什么，它怎么限制 kubelet 只能读写和自己节点相关的对象？
+- 2 reference/access-authn-authz/node.md 使用 Node 鉴权
+- 1 reference/access-authn-authz/authorization.md 鉴权
+
+## q365 · howto · [x] confirmed
+怎么用 kuberc 文件给 kubectl 定义命令别名，并让某些命令默认带上指定参数？
+- 2 reference/kubectl/kuberc.md kubectl 用户偏好设置（kuberc）
+- 1 reference/config-api/kuberc.v1beta1.md kuberc (v1beta1)
+
+## q366 · paraphrase · [x] confirmed
+平时用惯了 docker run、docker ps、docker exec，换到 Kubernetes 以后对应的 kubectl 命令是什么？
+- 2 reference/kubectl/docker-cli-to-kubectl.md 适用于 Docker 用户的 kubectl
+
+## q367 · troubleshoot · [x] confirmed
+Windows 上的 HostProcess 容器启动失败，报 failed to logon user: Access is denied，是什么原因？
+- 2 tasks/configure-pod-container/create-hostprocess-pod.md 创建 Windows HostProcess Pod
+
+## q368 · identifier · [x] confirmed
+Kubernetes 的声明式 API 验证里，+k8s:required、+k8s:maxLength 这类标签分别表示什么校验规则？
+- 2 reference/using-api/declarative-validation.md 声明式 API 验证
+
+## q369 · paraphrase · [x] confirmed
+通过 DRA 分配给 Pod 的设备坏了或者状态不健康，能从哪里看出来？
+- 2 concepts/resource-management/dynamic-resource-allocation/dra-observability.md 动态资源的可观测性
+
+## q370 · term · [x] confirmed
+什么是 API 服务器旁路风险，静态 Pod、kubelet API、etcd 和容器运行时套接字为什么能绕开 API 服务器的管控？
+- 2 concepts/security/api-server-bypass-risks.md Kubernetes API 服务器旁路风险
+
+## q371 · howto · [x] confirmed
+怎么用 Deployment 加 PersistentVolume 运行一个单实例的 MySQL 数据库？
+- 2 tasks/run-application/run-single-instance-stateful-application.md 运行一个单实例有状态应用
+- 1 concepts/storage/persistent-volumes.md 持久卷
+
+## q372 · howto · [x] confirmed
+怎么用 kustomization 把 WordPress 和 MySQL 连同它们的持久卷一起部署到集群里？
+- 2 tutorials/stateful-application/mysql-wordpress-persistent-volume.md 示例：使用持久卷部署 WordPress 和 MySQL
+- 1 tasks/manage-kubernetes-objects/kustomization.md 使用 Kustomize 对 Kubernetes 对象进行声明式管理
+
+## q373 · troubleshoot · [x] confirmed
+节点换成 containerd 以后，Pod 报 Incompatible CNI versions 或者 Failed to destroy network for sandbox，怎么解决？
+- 2 tasks/administer-cluster/migrating-from-dockershim/troubleshooting-cni-plugin-related-errors.md 排查 CNI 插件相关的错误
+- 1 concepts/extend-kubernetes/compute-storage-net/network-plugins.md 网络插件
+
+## q374 · troubleshoot · [x] confirmed
+集群里的 Service 越建越多，Service 可用的 IP 快用完了，能不能不重建集群再加一段 IP？
+- 2 tasks/network/extend-service-ip-ranges.md 扩展 Service IP 范围
+- 1 tasks/network/reconfigure-default-service-ip-ranges.md 重新配置 Kubernetes 默认的 ServiceCIDR
+
+## q375 · identifier · [x] confirmed
+Kubernetes 的哪些特性对 Linux 内核版本有最低要求，比如 PSI 指标和某些 Pod sysctl 各要求哪个版本？
+- 2 reference/node/kernel-version-requirements.md Linux 内核版本要求
+
+## q376 · term · [x] confirmed
+Job 的 Indexed 完成模式是什么，每个 Pod 怎么知道自己该处理第几份任务？
+- 2 concepts/workloads/controllers/job.md Job
+- 1 tasks/job/indexed-parallel-processing-static.md 使用索引作业完成静态工作分配下的并行处理
+
+## q377 · identifier · [x] confirmed
+怎么用 securityContext.windowsOptions.runAsUserName 指定 Windows 容器以哪个用户身份运行？
+- 2 tasks/configure-pod-container/configure-runasusername.md 为 Windows 的 Pod 和容器配置 RunAsUserName
+
+## q378 · troubleshoot · [x] confirmed
+kubeadm init 成功了，可 coredns 的 Pod 一直停在 Pending，这是为什么？
+- 2 setup/production-environment/tools/kubeadm/troubleshooting-kubeadm.md 对 kubeadm 进行故障排查
+- 1 setup/production-environment/tools/kubeadm/create-cluster-kubeadm.md 使用 kubeadm 创建集群
+
+## q379 · paraphrase · [x] confirmed
+不登录到控制面所在的机器，能不能直接查看某个组件当前生效的启动参数和运行状态？
+- 2 reference/instrumentation/zpages.md Kubernetes z-pages
+
+## q380 · term · [x] confirmed
+调度构建块 API 是什么，workloadbuilder 库怎么帮控制器从工作负载生成 PodGroup？
+- 2 concepts/workloads/workload-api/workloadbuilder.md 调度构建块 API 与 workloadbuilder 库
+- 1 concepts/workloads/workload-api/_index.md Workload API
+
+## q381 · howto · [x] confirmed
+怎么不重建 Pod，直接调整 Pod 级别的 CPU 和内存资源？
+- 2 tasks/configure-pod-container/resize-pod-resources.md 调整分配给 Pod 的 CPU 和内存资源
+- 1 tasks/configure-pod-container/resize-container-resources.md 调整分配给容器的 CPU 和内存资源
+- 1 tasks/configure-pod-container/assign-pod-level-resources.md 分配 Pod 级别 CPU 和内存资源
+
+## q382 · paraphrase · [x] confirmed
+一个请求发到 API 服务器以后，要依次过哪几道关，才能真正改动集群里的对象？
+- 2 concepts/security/controlling-access.md Kubernetes API 访问控制
+- 1 reference/access-authn-authz/authentication.md 用户认证
+- 1 reference/access-authn-authz/authorization.md 鉴权
+- 1 reference/access-authn-authz/admission-controllers.md Kubernetes 中的准入控制
+
+## q383 · paraphrase · [x] confirmed
+Pod 申请了 DRA 设备以后，从调度到容器真正拿到设备，中间调度器和 kubelet 各做了什么？
+- 2 concepts/resource-management/dynamic-resource-allocation/how-dra-works.md DRA 的工作原理
+- 1 concepts/resource-management/dynamic-resource-allocation/_index.md 动态资源分配
+
+## q384 · identifier · [x] confirmed
+审计日志里的 authorization.k8s.io/decision 和 pod-security.kubernetes.io/audit-violations 注解分别记录什么？
+- 2 reference/labels-annotations-taints/audit-annotations.md 审计注解
+- 1 tasks/debug/debug-cluster/audit.md 审计
+
+## q385 · term · [x] confirmed
+临时容器是什么，它和普通容器有什么不同，为什么不能用它来跑应用？
+- 2 concepts/workloads/pods/ephemeral-containers.md 临时容器
+- 1 tasks/debug/debug-application/debug-running-pod.md 调试运行中的 Pod
+
+## q386 · identifier · [x] confirmed
+投射卷里的 serviceAccountToken 来源怎么写，audience 和 expirationSeconds 分别是做什么的？
+- 2 concepts/storage/projected-volumes.md 投射卷
+- 1 tasks/configure-pod-container/configure-service-account.md 为 Pod 配置服务账号
+
+## q387 · paraphrase · [x] confirmed
+要在整个集群推行 Pod 安全标准，推荐怎么一步步来，才不会一下子把现有的应用都拦掉？
+- 2 setup/best-practices/enforcing-pod-security-standards.md 强制实施 Pod 安全性标准
+- 1 concepts/security/pod-security-admission.md Pod 安全性准入
+
+## q388 · paraphrase · [x] confirmed
+集群里装了 DRA 驱动，日常维护、升级驱动和腾空节点时要注意什么？
+- 2 concepts/cluster-administration/dra.md 集群管理员使用动态资源分配的良好实践
+
+## q389 · troubleshoot · [x] confirmed
+给 CRD 写的 CEL 校验规则被 API 服务器拒绝，说估算的成本超过了限制，该怎么改？
+- 2 reference/using-api/cel.md Kubernetes 中的通用表达式语言
+- 1 tasks/extend-kubernetes/custom-resources/custom-resource-definitions.md 使用 CustomResourceDefinition 扩展 Kubernetes API
+
+## q390 · howto · [x] confirmed
+怎么配置 CoreDNS，让公司内部的某个域名转发到指定的 DNS 服务器去解析？
+- 2 tasks/administer-cluster/dns-custom-nameservers.md 自定义 DNS 服务
+- 1 concepts/services-networking/dns-pod-service.md Service 与 Pod 的 DNS
+
+## q391 · howto · [x] confirmed
+怎么给 Pod 配一个 emptyDir 卷，让容器重启以后写进去的文件还在？
+- 2 tasks/configure-pod-container/configure-volume-storage.md 配置 Pod 以使用卷进行存储
+- 1 concepts/storage/volumes.md 卷
+
+## q392 · term · [x] confirmed
+云原生安全把应用的生命周期分成哪几个阶段，每个阶段主要防什么？
+- 2 concepts/security/cloud-native-security.md 云原生安全和 Kubernetes
+- 1 concepts/security/security-checklist.md 安全检查清单
+
+## q393 · troubleshoot · [x] confirmed
+删除一个对象以后它一直停在 Terminating，元数据里还挂着 finalizers，这是怎么回事？
+- 2 concepts/overview/working-with-objects/finalizers.md Finalizers
+- 1 concepts/overview/working-with-objects/owners-dependents.md 属主与附属
+
+## q394 · identifier · [x] confirmed
+Kubernetes 官方支持哪些语言的客户端库，比如 Go 的 client-go 和 Python 的客户端库？
+- 2 reference/using-api/client-libraries.md 客户端库
+- 1 reference/using-api/_index.md API 概述
+
+## q395 · howto · [ ] confirmed
+怎么把一个 OCI 镜像里的内容当作只读卷挂进 Pod 里使用？
+- 2 tasks/configure-pod-container/image-volumes.md Pod 使用镜像卷
+- 1 concepts/storage/volumes.md 卷
+
+## q396 · term · [x] confirmed
+Windows 容器的网络有哪几种网络模式，Windows 节点上的 Service 和网络有哪些限制？
+- 2 concepts/services-networking/windows-networking.md Windows 网络
+- 1 concepts/windows/intro.md Kubernetes 中的 Windows 容器
+
+## q397 · term · [x] confirmed
+kubelet 的同步循环是怎么工作的，pod worker 和 SyncPod 各负责什么？
+- 2 reference/node/kubelet-sync-loop.md Kubelet 同步循环
+
+## q398 · identifier · [x] confirmed
+有哪些环境变量会影响 kubectl 的行为，比如 KUBECONFIG 和 KUBECTL_PORT_FORWARD_WEBSOCKETS？
+- 2 reference/kubectl/kubectl.md kubectl
+- 1 reference/kubectl/_index.md 命令行工具（kubectl）
+
+## q399 · troubleshoot · [x] confirmed
+手动创建的几个 Pod 刚建好就被删掉了，集群里正好有个 ReplicaSet 的选择算符能匹配它们的标签，两者有关系吗？
+- 2 concepts/workloads/controllers/replicaset.md ReplicaSet
+
+## q400 · identifier · [x] confirmed
+Kubernetes 内置了哪些证书签名者，kubernetes.io/kube-apiserver-client 和 kubernetes.io/kubelet-serving 分别签发什么证书？
+- 2 reference/access-authn-authz/certificate-signing-requests.md 证书和证书签名请求
+- 1 tasks/tls/certificate-issue-client-csr.md 使用 CertificateSigningRequest 为 Kubernetes API 客户端颁发证书
+
+## q401 · paraphrase · [x] confirmed
+Secret 怎么用才更安全，比如怎么做到只让 Pod 里真正需要它的那个容器读到？
+- 2 concepts/security/secrets-good-practices.md Kubernetes Secret 良好实践
+- 1 concepts/configuration/secret.md Secret
+
+## q402 · identifier · [x] confirmed
+kubelet 会自动给节点打上哪些标签，比如 kubernetes.io/hostname 和 topology.kubernetes.io/zone？
+- 2 reference/node/node-labels.md 由 kubelet 填充的节点标签
+- 1 reference/labels-annotations-taints/_index.md 常用的标签、注解和污点
+
+## q403 · term · [x] confirmed
+Kubernetes 集群里要用到哪些证书，哪些组件用服务器证书、哪些用客户端证书？
+- 2 setup/best-practices/certificates.md PKI 证书和要求
+
+## q404 · howto · [x] confirmed
+怎么通过设备插件让 Pod 申请 GPU，集群里有不同型号的 GPU 时又怎么指定用哪种？
+- 2 tasks/manage-gpus/scheduling-gpus.md 调度 GPU
+- 1 concepts/extend-kubernetes/compute-storage-net/device-plugins.md 设备插件
+
+## q405 · paraphrase · [x] confirmed
+不想自己搭建和维护集群，有哪些经过认证的现成云上方案可以直接用？
+- 2 setup/production-environment/turnkey-solutions.md Turnkey 云解决方案
+
+## q406 · howto · [x] confirmed
+怎么调用 kubelet 的 Checkpoint API，给正在运行的容器做一个检查点？
+- 2 reference/node/kubelet-checkpoint-api.md Kubelet Checkpoint API
+
+## q407 · troubleshoot · [x] confirmed
+kubelet 加了 --cloud-provider=external 以后，新节点一直带着 node.cloudprovider.kubernetes.io/uninitialized 污点，普通 Pod 调度不上去，为什么？
+- 2 tasks/administer-cluster/running-cloud-controller.md Kubernetes 云管理控制器
+- 1 concepts/architecture/cloud-controller.md 云控制器管理器
+
+## q408 · troubleshoot · [x] confirmed
+删除一个 LoadBalancer 类型的 Service，它却在删除中停了好一会儿，元数据里挂着 service.kubernetes.io/load-balancer-cleanup，这是在等什么？
+- 2 tasks/access-application-cluster/create-external-load-balancer.md 创建外部负载均衡器
+- 1 concepts/overview/working-with-objects/finalizers.md Finalizers
+
+## q409 · howto · [x] confirmed
+CRD 要同时提供 v1beta1 和 v1 两个版本，新旧版本的对象之间怎么转换？
+- 2 tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning.md CustomResourceDefinition 的版本
+- 1 tasks/extend-kubernetes/custom-resources/custom-resource-definitions.md 使用 CustomResourceDefinition 扩展 Kubernetes API
+
+## q410 · troubleshoot · [x] confirmed
+在 kube-apiserver 上打开了某个特性门控，可这个功能还是没生效，还漏了什么？
+- 2 tasks/administer-cluster/configure-feature-gates.md 启用或禁用特性门控
+- 1 reference/command-line-tools-reference/feature-gates/index.md 特性门控

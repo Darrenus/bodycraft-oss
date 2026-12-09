@@ -1,0 +1,40 @@
+{
+  "_note": "Candidate named before batch 5 was drawn (README, \"Batch 5\"): config/strategy_weights.json with the semantic profile removed and the vector path on; nothing else changed. Not a shipped file.",
+  "profiles": {
+    "precise": {
+      "scores": {
+        "file_name": 1.5,
+        "file_path": 0.5,
+        "section": 1.5,
+        "fts": 1.5,
+        "vector": 0.5,
+        "graph": 0.5
+      }
+    },
+    "multi": {
+      "scores": {
+        "file_name": 1.0,
+        "file_path": 0.5,
+        "section": 1.25,
+        "fts": 1.25,
+        "vector": 1.0,
+        "graph": 1.0
+      }
+    },
+    "balanced": {
+      "scores": {
+        "file_name": 1.0,
+        "file_path": 1.0,
+        "section": 1.0,
+        "fts": 1.0,
+        "vector": 1.0,
+        "graph": 1.0
+      }
+    }
+  },
+  "params": {
+    "unit_share": 0.5
+  },
+  "segmenter": "jieba",
+  "vector": true
+}

@@ -1107,6 +1107,65 @@ descriptions on a set that was not built for them; testing either takes a compar
 before another fresh set. The caveats of batch 3 stand: one corpus, one reviewer, and labels
 drafted by the same model in every batch.
 
+**Batch 5: the two candidates batch 4 pointed to, tested together.** Batch 4 settled its one
+comparison and left two descriptions strong enough to test: dropping the `semantic` profile
+with the vector path on, and `unit_share` 0.75 for the hand-set weights. Batch 5 is a test
+set of 150 questions written to test both, with the decisions they settle fixed now.
+
+- **The candidates.** `eval/k8s-zh/candidates/vector-without-semantic.json` is
+  `config/strategy_weights.json` with the `semantic` profile removed and the vector path on,
+  nothing else changed. On the tuning half it gives back `weights+vector-semantic`, the
+  batch-4 description, on all 50 questions. The second candidate is the shipped weights at
+  `unit_share` 0.75.
+- **Size, worked out before the draw.** For each comparison, the proportions better, the
+  same and worse come from the three sets no choice was made on (the held-out half and
+  batches 3 and 4): 112, 60 and 35 of 207 for the first, 74, 103 and 30 for the second. The
+  first had to be scored afresh on those sets, since no report had that pair; that look was
+  used for this figure only. A simulated sign test (4,000 runs) at p < 0.025 finds the first
+  with probability 0.99 at 100 questions and 1.00 at 150, the second 0.75 and 0.92. Both
+  were picked because they looked good on those sets, and batch 4's comparison kept about
+  half its lead there (wins among the questions not tied: 0.577, against 0.656 expected);
+  with each lead halved, the figures at 150 are 0.64 and 0.31.
+- **Pages.** `scripts/draw_targets.py` with seed 202612105 (the date and the batch number,
+  set before the draw), run once on the label file as it stands with 260 questions; 203
+  pages can be drawn. Quotas: 30 questions of each type. Otherwise as for batches 3 and 4,
+  with two cases they did not meet written down now: a page that suits only types whose
+  quota is full gets no question, and the log says so; and if the drawn pages run out
+  before every quota is filled, the batch is what was written by then, and the power
+  figures above overstate. Every page looked at is logged in `eval/k8s-zh/draw-batch5.md`.
+- **Drafting, review and split** as for batch 4. No batch-5 question is run through
+  bodycraft before its labels are frozen, and a question dropped in review is not replaced.
+  Every confirmed batch-5 question goes into the held-out half (`bodycraft split --extend
+  split-4.json --into heldout`, giving `split-5.json`), and batch 5 is evaluated on its own
+  (`--only-new`).
+- **Two comparisons, fixed now,** each a two-sided sign test on the questions each system
+  wins; p below 0.025 (0.05 shared between the two) counts. A: `weights:without-semantic`
+  against `weights@0.5`, the shipped configuration. B: `weights@0.75` against
+  `weights@0.5`.
+- **What they decide, fixed now.** Each decision changes only what its comparison tested.
+  If A is better past the threshold, the candidate file ships as
+  `config/strategy_weights.vector.json`, unchanged but for its note, as the configuration
+  for anyone who installs the vector extra; the default file keeps the path off, because
+  the base install must run without a model (see [Design constraints](#design-constraints)).
+  If B is better past the threshold, `unit_share` in `config/strategy_weights.json` becomes
+  0.75; its fingerprint changes, and numbers reported before stay as they were run. If both
+  pass, the vector file keeps the `unit_share` it was tested at, and the combination is a
+  description. A comparison that does not pass changes nothing, and the README says what
+  was not shown; one past the threshold the other way also changes nothing, and is
+  reported as such.
+- **Descriptions, named now:** the candidate at `unit_share` 0.75 against the candidate
+  (`eval/k8s-zh/candidates/vector-without-semantic-u75.json`, the combination);
+  `weights+vector` against `weights`, batch 4's comparison; `weights:searched-vector`
+  against the candidate, which scored the same on batch 4; and the four findings, reported
+  a fourth time. The graph path is left out, as in batch 4.
+
+The run, pinned before the draw (its first two pairs are the comparisons; the other seven
+are descriptions):
+
+```
+bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-5.json --half heldout --only-new --db data/k8s-zh.db --unit-share 0.75,1 --vector --rrf-paths section,fts --rrf-paths section,fts,vector --weights without-semantic=eval/k8s-zh/candidates/vector-without-semantic.json --weights without-semantic-u75=eval/k8s-zh/candidates/vector-without-semantic-u75.json --weights searched-vector=eval/k8s-zh/search/vector-best.json --ablate --pair weights:without-semantic,weights@0.5 --pair weights@0.75,weights@0.5 --pair weights+vector@0.5,weights@0.5 --pair weights:without-semantic-u75,weights:without-semantic --pair weights:searched-vector,weights:without-semantic --pair rrf:section+fts+vector@1,rrf:section+fts@1 --pair weights@0.5,rrf@0.5 --pair weights-section@0.5,weights@0.5 --pair weights-fts@0.5,weights@0.5 --detail
+```
+
 **First round, held-out half (19 questions).** The second round settles two of its open
 points: the weights do beat rank fusion, and combining beats section titles alone. Run
 once, after the choices below were committed, with the bigram query analysis that was configured then (fingerprint
@@ -1351,6 +1410,8 @@ eval/k8s-zh/    questions.md (labels), split.json, split-2.json, split-3.json,  
                 draw-batch2.md: how batch 2's pages were drawn
                 draw-batch3.md: how batch 3's pages were drawn
                 draw-batch4.md: how batch 4's pages were drawn
+                draw-batch5.md: how batch 5's pages were drawn
+                candidates/: weights files named before a test set was drawn
                 search/: the weights files the weight search wrote
 tests/          one test module per source module; fixtures/corpus is a six-file sample
 ```
@@ -1383,6 +1444,7 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] Report the graph path on the held-out half (level with the hand-set weights again; worse in rank fusion on both halves)
 - [x] Batch 3: 58 questions on freshly drawn pages, a test set run once (rules and run fixed before the draw; the four large findings replicate, the small gaps stay open)
 - [x] Batch 4: 100 questions on freshly drawn pages, sized to test the vector path added to the hand-set weights (rules, run and the decision fixed before the draw; it does not pass, and the path stays off)
+- [ ] Batch 5: 150 questions on freshly drawn pages, testing the two candidates batch 4 pointed to: the vector path on without the `semantic` profile, and `unit_share` 0.75 (rules, run and the decisions fixed before the draw)
 - [x] Weight search: a random stage, then a genetic algorithm, five seeds, cross-validated on the tuning half (its gain does not survive cross-validation; the hand-set weights stay)
 - [x] Report the searched weights on the held-out half (with the vector path they beat the configured weights, most of it from turning the path on; neither search clearly beats rank fusion)
 - [x] Ablation on the tuning half (section titles and full text earn their place; file name, file path and three of the four profiles are not shown to; nothing changes)
