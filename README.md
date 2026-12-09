@@ -10,8 +10,9 @@ of intuition.
 
 > **Status.** All five retrieval paths, the four scoring strategies, the merge and an
 > evaluation harness run end to end on a real corpus, from the command line.
-> The vector path is evaluated and off by default: it clearly improves rank fusion, and is
-> ahead of the hand-set weights without enough evidence to switch it on. The weight search
+> The vector path is evaluated and off by default: it clearly improves rank fusion, but
+> added to the hand-set weights it did not pass the test built for it, on 100 fresh
+> questions (45 better, 33 worse, p = 0.21), so it stays off everywhere. The weight search
 > is built and run: on 50 tuning questions its gain does not survive cross-validation, so
 > the hand-set weights stay; on the held-out half the searched weights beat the configured
 > ones only together with the vector path, and do not clearly beat rank fusion. Ablation is
@@ -23,13 +24,17 @@ of intuition.
 > set of 58 questions, its rules and run fixed before its pages were drawn, replicates the
 > four large findings, each with p < 0.001: the vector path lifts rank fusion, the hand-set
 > weights beat four-path fusion, and section titles and full text earn their place; the
-> vector path added to the weights is ahead again there, as a description, and stays off.
+> vector path added to the weights was ahead again there, as a description. A second test
+> set of 100 questions, sized to test that one gap, did not confirm it; there, switching off
+> the `semantic` profile, which leans hardest on the vector path, and raising `unit_share`
+> to 0.75 were both ahead past p < 0.01, as descriptions to test next, not changes made.
 > Every claim below is labelled either
 > **[design]** — intended behaviour, not yet built — or **[built]** — implemented and
 > covered by tests. Relevance numbers come from a question set over a public corpus, 39
-> questions in the first round, 99 in the second and a test set of 58 after that: settings
-> are chosen on one half, the other half is run once to report them, and the test set
-> replicates findings fixed before it was drawn (see [Evaluation](#evaluation)).
+> questions in the first round, 99 in the second and test sets of 58 and 100 after that:
+> settings are chosen on one half, the other half is run once to report them, and each test
+> set checks findings and comparisons fixed before it was drawn (see
+> [Evaluation](#evaluation)).
 
 > **Where the idea comes from.** This is a from-scratch re-implementation of the retrieval
 > design of BodyCraft, an internal engineering-document search system at SAIC Motor, where I
@@ -144,25 +149,26 @@ The plan, following the approach credited above:
    spread across runs is what says whether a result is a finding or noise. Weights are tuned
    on one set of queries and reported on another. On the 50 tuning questions, the gain the
    search finds does not survive cross-validation; on the held-out half, the searched
-   weights do not clearly beat rank fusion; on the fresh test set they are level with the
-   hand-set weights plus the vector path (see [Evaluation](#evaluation)).
+   weights do not clearly beat rank fusion; on the first fresh test set they are level with
+   the hand-set weights plus the vector path, and on the second ahead of them, as a
+   description (see [Evaluation](#evaluation)).
 
 5. **Ablate.** **[built]** Switch each path off and measure the loss. A path that costs
    complexity and returns nothing should be deleted, not defended; one corpus is not
    enough to show that it returns nothing. Section titles and full text earn their place
-   on both halves and on the fresh test set; the file name and path are not shown to on this corpus; and with the
+   on both halves and on both fresh test sets; the file name and path are not shown to on this corpus; and with the
    vector path off the four-profile merge is in practice one profile (see
    [Evaluation](#evaluation)).
 
 ## Evaluation
 
-**The question set.** [built] `eval/k8s-zh/questions.md` holds 160 questions over the
+**The question set.** [built] `eval/k8s-zh/questions.md` holds 260 questions over the
 Chinese Kubernetes docs, of five kinds: the docs' own terms, task questions, paraphrases
 that avoid the docs' wording, command or field names, and symptoms. Each lists the relevant
 pages, graded 2 (answers it) or 1 (partial or background). A model drafted the questions
-and labels without running bodycraft, and a person checked them; 157 were confirmed, and
+and labels without running bodycraft, and a person checked them; 257 were confirmed, and
 only confirmed questions are evaluated. The reviewer accepted every drafted label in all
-three batches, so the set is one checked reading of the pages, not two independent ones.
+four batches, so the set is one checked reading of the pages, not two independent ones.
 
 **Growing the set.** [built] 39 questions cannot tell apart gaps of a few points (see the
 segmenter comparison below), so a second batch of 60 was added (q41–q100). Its topics were not picked by hand: `scripts/draw_targets.py` draws the
@@ -172,7 +178,8 @@ logged with its outcome in [`eval/k8s-zh/draw-batch2.md`](eval/k8s-zh/draw-batch
 Adding questions changes no earlier split, so the first-round reports below can still be
 rebuilt from `split.json`. A third batch (q101–q160) was drawn and written the same way, as
 a fresh test set (see *Batch 3* below and
-[`draw-batch3.md`](eval/k8s-zh/draw-batch3.md)).
+[`draw-batch3.md`](eval/k8s-zh/draw-batch3.md)), and a fourth (q161–q260) as a test set
+sized for one comparison (*Batch 4*, [`draw-batch4.md`](eval/k8s-zh/draw-batch4.md)).
 
 **The protocol.** [built] The first 39 confirmed labels were split once into a tuning half
 (20) and a held-out half (19), stratified by kind, with pairs that ask the same thing in different
@@ -1024,6 +1031,82 @@ descriptions):
 bodycraft eval eval/k8s-zh/questions.md --split eval/k8s-zh/split-4.json --half heldout --only-new --db data/k8s-zh.db --unit-share 0.75,1 --vector --rrf-paths section,fts --rrf-paths section,fts,vector --weights searched-vector=eval/k8s-zh/search/vector-best.json --ablate --pair weights+vector@0.5,weights@0.5 --pair weights+vector-semantic@0.5,weights+vector@0.5 --pair weights:searched-vector,weights+vector@0.5 --pair rrf:section+fts+vector@1,rrf:section+fts@1 --pair weights@0.5,rrf@0.5 --pair weights-section@0.5,weights@0.5 --pair weights-fts@0.5,weights@0.5 --detail
 ```
 
+**Batch 4 result: the vector path added to the weights is not shown to help.** Run once,
+after the rules and this command were committed (commit `106bdb8`) and the reviewed labels
+were frozen in `split-4.json` (labels digest `9f208330da0918a0`). Full report:
+[`heldout-batch4.md`](eval/k8s-zh/results/heldout-batch4.md). The review confirmed all 100
+questions. Switching the vector path off `weights+vector` gives back `weights` exactly
+(0.685), a check that the routes agree. Before the run, the batch-3 command was run again by
+mistake (the wrong one of the two pinned commands was copied); it reads only batch-3
+questions, and its report matched `heldout-batch3.md` line for line apart from a header
+note that 100 confirmed questions lie outside `split-3.json`. The first row below is the
+comparison fixed above; the other six are descriptions.
+
+| on the 100 batch-4 questions | NDCG@10 | against | NDCG@10 | better / same / worse | p | below 0.05 | batch 3 (58) |
+|---|---|---|---|---|---|---|---|
+| `weights+vector@0.5` | 0.699 | `weights@0.5` | 0.685 | 45/22/33 | 0.21 | **no** | 0.686 against 0.628, 35/7/16 |
+| `weights+vector-semantic@0.5` | 0.752 | `weights+vector@0.5` | 0.699 | 42/42/16 | < 0.001 | – | 0.727 against 0.686, 25/18/15 |
+| `weights:searched-vector` | 0.753 | `weights+vector@0.5` | 0.699 | 45/30/25 | 0.02 | – | 0.679 against 0.686, 23/16/19 |
+| `rrf:section+fts+vector@1` | 0.730 | `rrf:section+fts@1` | 0.634 | 62/27/11 | < 0.001 | – | 0.681 against 0.611, 34/14/10 |
+| `weights@0.5` | 0.685 | `rrf@0.5` | 0.469 | 69/15/16 | < 0.001 | – | 0.628 against 0.423, 42/9/7 |
+| `weights-section@0.5` | 0.597 | `weights@0.5` | 0.685 | 20/32/48 | < 0.001 | – | 0.528 against 0.628, 11/8/39 |
+| `weights-fts@0.5` | 0.550 | `weights@0.5` | 0.685 | 18/26/56 | < 0.001 | – | 0.459 against 0.628, 7/14/37 |
+
+- **The comparison does not pass.** 0.685 to 0.699, 45 questions better and 33 worse
+  (p = 0.21). The lead is thinner than on the two earlier sets (61 better and 32 worse of
+  107 pooled), so the power of 0.80 worked out from them did not hold, as the warning that
+  it leaned optimistic allowed. As fixed before the draw, the vector path stays off
+  everywhere, no `strategy_weights.vector.json` is shipped, and the hand-set weights are not
+  shown to make use of the path. The gain is again in how-to questions (0.594 to 0.685)
+  and paraphrases (0.487 to 0.514); identifiers and terms are level (0.803 to 0.806, 0.812
+  to 0.804), and troubleshooting now loses (0.730 to 0.684).
+- **Dropping `semantic` with the vector path on: a fourth time the same way, now with
+  p < 0.001, still a description.** 0.699 to 0.752, 42 questions better and 16 worse;
+  every type gains, troubleshooting most (0.684 to 0.764). It went the same way on the
+  tuning half (19 better, 13 worse), the held-out half (23 and 16) and batch 3 (25 and 15).
+  A reading of the numbers, not tested: with the vector path on, switching off `balanced`,
+  `multi` or `precise` changes no question, so the merge is in practice the `semantic`
+  profile, which gives the vector path 2.5 of its 6 points; with `semantic` gone the path
+  still counts through the other three profiles, at 0.5 to 1 point, and the weights score
+  0.752, against 0.685 with the path off. The weight search pointed the same way on the
+  tuning half: no run gave the vector path more than 1.02 of 6 in any profile (see *The
+  weight search* above). It was a description here, so nothing is chosen from it; it is the clearest
+  candidate for a comparison fixed before another test set.
+- **The searched weights pull ahead of `weights+vector`.** 0.753 against 0.699, 45
+  questions better and 25 worse (p = 0.02), where batch 3 had them level (23 and 19). They
+  score the same as `weights+vector` without `semantic` (0.753 and 0.752).
+- **`unit_share` 0.75 has led on every set.** For the hand-set weights, 0.75 against the
+  shipped 0.5 scores 0.706 against 0.685, 36 questions better and 13 worse (p = 0.001). It
+  was ahead, never past a threshold, on the tuning half where 0.5 was kept (15 better, 10
+  worse), on the held-out half (15 and 6) and on batch 3 (23 and 11), and all five literal
+  runs of the weight search settled on it. It is one row among many in the report, not a
+  named comparison, so the shipped value stays; it is a second candidate.
+- **The four findings hold a third time, each with p < 0.001.** The vector path lifts the
+  fusion of section titles and full text by 0.096 (62 questions better, 11 worse); the
+  hand-set weights beat four-path fusion by 0.216 (69 against 16); without section titles
+  the weights lose 0.089 (48 questions worse, 20 better), and without full text 0.135 (56
+  worse, 18 better).
+- **Other descriptions.** The vector path alone is behind the hand-set weights (0.630
+  against 0.685, 35 questions better and 51 worse, p = 0.11). Switching off the file name
+  costs 0.026 (27 questions worse, 12 better, p = 0.02); it cost something on every earlier
+  set too (0.038, 0.019 and 0.004), never past a threshold. The path changes little
+  (−0.008). With the vector path off, `balanced`, `multi` and `semantic` change no question,
+  and switching `precise` off moves 21 (11 down, 10 up).
+- **Where it misses.** The hand-set weights put no relevant page in the top ten for 4 of
+  the 100 questions, `weights+vector` for 4 and the searched weights for 2. One is missed by
+  every system in the per-question table: q253, a symptom question (four GPUs installed,
+  three allocatable) whose answer is a device marked unhealthy; it is worded away from the
+  page's own terms.
+
+**What batch 4 shows.** The one comparison batch 4 was built for did not pass: added to the
+hand-set weights as they stand, the vector path is not shown to help, and it stays off.
+What the batch points to instead is how the weights use the path. With the `semantic`
+profile switched off, the weights with the path score 0.752, against 0.699 with it and
+0.685 without the path, and `unit_share` 0.75 has been ahead on every set. Both are
+descriptions on a set that was not built for them; testing either takes a comparison fixed
+before another fresh set. The caveats of batch 3 stand: one corpus, one reviewer, and labels
+drafted by the same model in every batch.
+
 **First round, held-out half (19 questions).** The second round settles two of its open
 points: the weights do beat rank fusion, and combining beats section titles alone. Run
 once, after the choices below were committed, with the bigram query analysis that was configured then (fingerprint
@@ -1264,7 +1347,7 @@ src/bodycraft/
   evaluate.py   the split, single paths, rank fusion, pairs, ablation          [built]
   tune.py       random stage, then genetic algorithm; cross-validated          [built]
 eval/k8s-zh/    questions.md (labels), split.json, split-2.json, split-3.json,  [built]
-                results/
+                split-4.json, results/
                 draw-batch2.md: how batch 2's pages were drawn
                 draw-batch3.md: how batch 3's pages were drawn
                 draw-batch4.md: how batch 4's pages were drawn
@@ -1299,7 +1382,7 @@ tests/          one test module per source module; fixtures/corpus is a six-file
 - [x] The graph path on the tuning half (level with the hand-set weights, worse in rank fusion; it stays off)
 - [x] Report the graph path on the held-out half (level with the hand-set weights again; worse in rank fusion on both halves)
 - [x] Batch 3: 58 questions on freshly drawn pages, a test set run once (rules and run fixed before the draw; the four large findings replicate, the small gaps stay open)
-- [ ] Batch 4: 100 questions on freshly drawn pages, sized to test the vector path added to the hand-set weights (rules, run and the decision fixed before the draw)
+- [x] Batch 4: 100 questions on freshly drawn pages, sized to test the vector path added to the hand-set weights (rules, run and the decision fixed before the draw; it does not pass, and the path stays off)
 - [x] Weight search: a random stage, then a genetic algorithm, five seeds, cross-validated on the tuning half (its gain does not survive cross-validation; the hand-set weights stay)
 - [x] Report the searched weights on the held-out half (with the vector path they beat the configured weights, most of it from turning the path on; neither search clearly beats rank fusion)
 - [x] Ablation on the tuning half (section titles and full text earn their place; file name, file path and three of the four profiles are not shown to; nothing changes)

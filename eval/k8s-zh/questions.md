@@ -1097,7 +1097,16 @@ running bodycraft. The drawn page is graded 2 in its question, and pages that in
 are graded as a reader sees them. Review follows the rules above, and a question dropped in
 review is not replaced, so the review cannot steer which pages the batch covers.
 
-**Review record.** Not reviewed yet.
+**Review record.** Reviewed by the repository owner on 2026-12-10; the ticks were committed
+together with the drafts (`106bdb8`). All 100 questions were confirmed, with every drafted
+judgement accepted unchanged, including the seven questions with a second page graded 2
+(q170, q181, q185, q205, q222, q239, q246), the troubleshoot questions whose symptom was
+taken from what the page describes (q249, q252, q253, q256, q259), and q225, which the draw
+log flagged as possibly the same need as q48; it was kept. As for the earlier batches, the
+labels are the drafting model's reading of the pages as checked by one person. The confirmed
+labels were then frozen and every batch-4 question was put in the held-out half with
+`bodycraft split --extend split-3.json --into heldout` (`split-4.json`), which kept every
+earlier question in the half it was in.
 
 ## q161 · term · [x] confirmed
 kube-scheduler 是怎么给一个新 Pod 挑选节点的，过滤和打分两步分别做什么？
