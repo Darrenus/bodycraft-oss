@@ -709,27 +709,35 @@ as a reader sees them, so they are graded 2 too. Review follows the rules above,
 question dropped in review is not replaced, so the review cannot steer which pages the
 batch covers.
 
-**Review record.** Not reviewed yet.
+**Review record.** Reviewed by the repository owner on 2026-12-09. 58 of the 60 questions
+were confirmed, with every drafted judgement accepted unchanged, including the included-page
+grades in q108 and q136 and the three questions that list only the drawn page. q142 and q144
+were left unconfirmed; as the rules say, they are not evaluated and were not replaced, so
+batch 3 covers 58 drawn pages. As for batches 1 and 2, the labels are the drafting model's
+reading of the pages as checked by one person. The confirmed labels were then frozen and
+every batch-3 question was put in the held-out half with `bodycraft split --extend
+split-2.json --into heldout` (`split-3.json`), which kept every earlier question in the half
+it was in.
 
-## q101 · term · [ ] confirmed
+## q101 · term · [x] confirmed
 什么是存储类（StorageClass），动态制备持久卷时它起什么作用？
 - 2 concepts/storage/storage-classes.md 存储类（StorageClass）
 - 2 concepts/storage/dynamic-provisioning.md 动态卷制备
 - 1 concepts/storage/persistent-volumes.md 持久卷
 - 1 reference/glossary/storage-class.md StorageClass
 
-## q102 · howto · [ ] confirmed
+## q102 · howto · [x] confirmed
 怎么彻底删除一个 StatefulSet，连同它的 Pod 和持久卷一起清理掉？
 - 2 tasks/run-application/delete-stateful-set.md 删除 StatefulSet
 - 1 concepts/workloads/controllers/statefulset.md StatefulSet
 
-## q103 · paraphrase · [ ] confirmed
+## q103 · paraphrase · [x] confirmed
 我发给集群的请求，Kubernetes 是靠什么来决定放行还是拒绝的？
 - 2 reference/access-authn-authz/authorization.md 鉴权
 - 1 concepts/security/controlling-access.md Kubernetes API 访问控制
 - 1 reference/access-authn-authz/rbac.md 使用 RBAC 鉴权
 
-## q104 · identifier · [ ] confirmed
+## q104 · identifier · [x] confirmed
 用 kubeadm 搭集群时，怎么用 KubeletConfiguration 统一配置所有节点上的 kubelet，又给个别节点单独设参数？
 - 2 setup/production-environment/tools/kubeadm/kubelet-integration.md 使用 kubeadm 配置集群中的每个 kubelet
 - 1 setup/production-environment/tools/kubeadm/control-plane-flags.md 使用 kubeadm API 定制组件
@@ -737,12 +745,12 @@ batch covers.
 - 1 tasks/administer-cluster/kubelet-config-file.md 通过配置文件设置 kubelet 参数
 - 1 reference/config-api/kubelet-config.v1beta1.md Kubelet 配置 (v1beta1)
 
-## q105 · troubleshoot · [ ] confirmed
+## q105 · troubleshoot · [x] confirmed
 升级 Kubernetes 以后，监控里原来用的某个组件指标不见了，怎么把它找回来？
 - 2 concepts/cluster-administration/system-metrics.md Kubernetes 系统组件指标
 - 1 reference/deprecation-policy.md Kubernetes 弃用策略
 
-## q106 · howto · [ ] confirmed
+## q106 · howto · [x] confirmed
 怎么让一个 Pod 里的部分容器独占 CPU 和内存，其余容器共用 Pod 里剩下的资源？
 - 2 tutorials/cluster-management/use-pod-level-resource-managers.md 使用 Pod 级资源与 kubelet 资源管理器
 - 1 concepts/resource-management/pod-level-resource-managers.md Pod 级资源管理器
@@ -751,210 +759,210 @@ batch covers.
 - 1 tasks/administer-cluster/cpu-management-policies.md 控制节点上的 CPU 管理策略
 - 1 tasks/administer-cluster/memory-manager.md 控制节点上的内存管理策略
 
-## q107 · term · [ ] confirmed
+## q107 · term · [x] confirmed
 Operator 模式是什么，它和定制资源、控制器是什么关系？
 - 2 concepts/extend-kubernetes/operator.md Operator 模式
 - 1 reference/glossary/operator-pattern.md Operator 模式
 - 1 concepts/extend-kubernetes/api-extension/custom-resources.md 定制资源
 - 1 concepts/architecture/controller.md 控制器
 
-## q108 · troubleshoot · [ ] confirmed
+## q108 · troubleshoot · [x] confirmed
 运行 kubectl 时报“找不到身份验证提供商”（No Auth Provider Found），该怎么处理？
 - 2 tasks/tools/included/verify-kubectl.md 验证 kubectl 的安装效果
 - 2 tasks/tools/install-kubectl-linux.md 在 Linux 系统中安装并设置 kubectl
 - 2 tasks/tools/install-kubectl-macos.md 在 macOS 系统上安装和设置 kubectl
 - 2 tasks/tools/install-kubectl-windows.md 在 Windows 上安装 kubectl
 
-## q109 · paraphrase · [ ] confirmed
+## q109 · paraphrase · [x] confirmed
 想让调度器尽量把 Pod 塞满少数几台节点，好空出整台机器来省钱，该怎么配置？
 - 2 concepts/scheduling-eviction/resource-bin-packing.md 资源装箱
 - 1 reference/scheduling/config.md 调度器配置
 
-## q110 · identifier · [ ] confirmed
+## q110 · identifier · [x] confirmed
 怎么用 kubeadm init phase certs etcd-ca 和 kubeadm init phase etcd local 搭一个三成员的外部 etcd 集群？
 - 2 setup/production-environment/tools/kubeadm/setup-ha-etcd-with-kubeadm.md 使用 kubeadm 创建一个高可用 etcd 集群
 - 1 setup/production-environment/tools/kubeadm/ha-topology.md 高可用拓扑选项
 - 1 setup/production-environment/tools/kubeadm/high-availability.md 利用 kubeadm 创建高可用集群
 - 1 reference/setup-tools/kubeadm/kubeadm-init-phase.md kubeadm init phase
 
-## q111 · howto · [ ] confirmed
+## q111 · howto · [x] confirmed
 怎么限制一个命名空间里最多只能运行多少个 Pod？
 - 2 tasks/administer-cluster/manage-resources/quota-pod-namespace.md 配置命名空间下 Pod 配额
 - 2 concepts/policy/resource-quotas.md 资源配额
 - 1 tasks/administer-cluster/quota-api-object.md 配置 API 对象配额
 
-## q112 · paraphrase · [ ] confirmed
+## q112 · paraphrase · [x] confirmed
 怎么防止某个团队在自己的命名空间里申请过多的存储空间？
 - 2 tasks/administer-cluster/limit-storage-consumption.md 限制存储使用量
 - 2 concepts/policy/resource-quotas.md 资源配额
 - 1 concepts/policy/limit-range.md 限制范围（LimitRange）
 
-## q113 · identifier · [ ] confirmed
+## q113 · identifier · [x] confirmed
 kubeadm init 的 --control-plane-endpoint 参数是做什么的，什么时候必须设置它？
 - 2 setup/production-environment/tools/kubeadm/create-cluster-kubeadm.md 使用 kubeadm 创建集群
 - 1 setup/production-environment/tools/kubeadm/high-availability.md 利用 kubeadm 创建高可用集群
 - 1 reference/setup-tools/kubeadm/kubeadm-init.md kubeadm init
 
-## q114 · term · [ ] confirmed
+## q114 · term · [x] confirmed
 Kubelet Pods API 是什么，节点上的组件为什么要用它，而不是去问 API 服务器？
 - 2 reference/node/kubelet-pods-api.md Kubelet Pods API
 
-## q115 · troubleshoot · [ ] confirmed
+## q115 · troubleshoot · [x] confirmed
 kubectl describe node 里出现了 MaintenancePlanned 或 DrainInProgress 这样的状况，代表什么意思？
 - 2 reference/node/node-lifecycle-conditions.md
 - 1 tasks/administer-cluster/safely-drain-node.md 安全地清空一个节点
 
-## q116 · identifier · [ ] confirmed
+## q116 · identifier · [x] confirmed
 emptyDir 卷的 mode 字段怎么用来设置卷目录的权限？
 - 2 tasks/configure-pod-container/configure-emptydir-volume-mode.md 在 emptyDir 卷上设置权限
 - 1 concepts/storage/volumes.md 卷
 
-## q117 · howto · [ ] confirmed
+## q117 · howto · [x] confirmed
 手上有好几个集群，怎么让 kubectl 在它们之间方便地切换？
 - 2 tasks/access-application-cluster/configure-access-multiple-clusters.md 配置对多集群的访问
 - 1 concepts/configuration/organize-cluster-access-kubeconfig.md 使用 kubeconfig 文件组织集群访问
 - 1 reference/kubectl/quick-reference.md kubectl 快速参考
 
-## q118 · paraphrase · [ ] confirmed
+## q118 · paraphrase · [x] confirmed
 节点开了交换分区，挂进 Pod 的 Secret 会不会被换出、写到磁盘上？
 - 2 concepts/security/linux-security.md Linux 节点的安全性
 - 2 concepts/cluster-administration/swap-memory-management.md 交换内存管理
 - 1 concepts/configuration/secret.md Secret
 
-## q119 · term · [ ] confirmed
+## q119 · term · [x] confirmed
 RBAC 里有哪些可能导致权限提升（提权）的风险？
 - 2 concepts/security/rbac-good-practices.md 基于角色的访问控制良好实践
 - 1 reference/access-authn-authz/rbac.md 使用 RBAC 鉴权
 - 1 reference/access-authn-authz/authorization.md 鉴权
 
-## q120 · identifier · [ ] confirmed
+## q120 · identifier · [x] confirmed
 怎么用 ResourceClaimTemplate 给 Pod 申请一块 GPU 之类的设备？
 - 2 tasks/configure-pod-container/assign-resources/allocate-devices-dra.md 使用 DRA 为工作负载分配设备
 - 1 concepts/resource-management/dynamic-resource-allocation/_index.md 动态资源分配
 - 1 concepts/resource-management/dynamic-resource-allocation/dra-api.md DRA API 对象
 - 1 tutorials/cluster-management/install-use-dra.md 安装驱动并使用 DRA 来分配设备
 
-## q121 · troubleshoot · [ ] confirmed
+## q121 · troubleshoot · [x] confirmed
 节点上 kubelet 的客户端证书快到期了，怎么让它自动轮换，免得节点因为证书过期掉线？
 - 2 tasks/tls/certificate-rotation.md 为 kubelet 配置证书轮换
 - 1 reference/access-authn-authz/kubelet-tls-bootstrapping.md TLS 启动引导
 - 1 tasks/administer-cluster/kubeadm/kubeadm-certs.md 使用 kubeadm 进行证书管理
 - 1 setup/production-environment/tools/kubeadm/troubleshooting-kubeadm.md 对 kubeadm 进行故障排查
 
-## q122 · term · [ ] confirmed
+## q122 · term · [x] confirmed
 Metrics API 和 Metrics Server 是什么，kubectl top 和 HPA 用的资源数据是从哪来的？
 - 2 tasks/debug/debug-cluster/resource-metrics-pipeline.md 资源指标管道
 - 1 tasks/debug/debug-cluster/resource-usage-monitoring.md 资源监控工具
 - 1 concepts/workloads/autoscaling/horizontal-pod-autoscale.md Pod 水平自动扩缩
 
-## q123 · howto · [ ] confirmed
+## q123 · howto · [x] confirmed
 怎么把用户名和密码放进 Secret，再以环境变量或文件的形式交给容器使用？
 - 2 tasks/inject-data-application/distribute-credentials-secure.md 使用 Secret 安全地分发凭据
 - 2 concepts/configuration/secret.md Secret
 - 1 tasks/configmap-secret/managing-secret-using-kubectl.md 使用 kubectl 管理 Secret
 
-## q124 · paraphrase · [ ] confirmed
+## q124 · paraphrase · [x] confirmed
 YAML 里 CPU 写 0.5 和写 500m 一样吗？内存写 128M 和 128Mi 差多少？
 - 2 concepts/configuration/manage-resources-containers.md 为 Pod 和容器管理资源
 - 1 reference/kubernetes-api/common-definitions/quantity.md Quantity
 - 1 tasks/configure-pod-container/assign-cpu-resource.md 为容器和 Pods 分配 CPU 资源
 - 1 tasks/configure-pod-container/assign-memory-resource.md 为容器和 Pod 分配内存资源
 
-## q125 · identifier · [ ] confirmed
+## q125 · identifier · [x] confirmed
 怎么用 kubectl get pods 的 jsonpath 输出，列出集群里所有容器正在用的镜像？
 - 2 tasks/access-application-cluster/list-all-running-container-images.md 列出集群中所有运行容器的镜像
 - 1 reference/kubectl/jsonpath.md JSONPath 支持
 - 1 reference/kubectl/quick-reference.md kubectl 快速参考
 
-## q126 · term · [ ] confirmed
+## q126 · term · [x] confirmed
 kubeadm 默认把证书、kubeconfig 文件和静态 Pod 清单放在哪些目录？
 - 2 reference/setup-tools/kubeadm/implementation-details.md 实现细节
 - 1 setup/best-practices/certificates.md PKI 证书和要求
 - 1 tasks/administer-cluster/kubeadm/kubeadm-certs.md 使用 kubeadm 进行证书管理
 
-## q127 · paraphrase · [ ] confirmed
+## q127 · paraphrase · [x] confirmed
 集群搭好以后还缺网络、DNS、图形界面这些功能，有哪些现成的扩展组件可以装？
 - 2 concepts/cluster-administration/addons.md 安装扩展（Addon）
 - 1 concepts/cluster-administration/networking.md 集群网络系统
 - 1 tasks/access-application-cluster/web-ui-dashboard.md 部署和访问 Kubernetes 仪表板（Dashboard）
 
-## q128 · howto · [ ] confirmed
+## q128 · howto · [x] confirmed
 用 kubeadm 把新节点加入集群时，怎么确保它连上的是真正的控制面，而不是冒充的服务器？
 - 2 reference/setup-tools/kubeadm/kubeadm-join.md kubeadm join
 - 1 reference/access-authn-authz/bootstrap-tokens.md 使用启动引导令牌（Bootstrap Tokens）认证
 - 1 tasks/administer-cluster/kubeadm/adding-linux-nodes.md 添加 Linux 工作节点
 - 1 setup/production-environment/tools/kubeadm/create-cluster-kubeadm.md 使用 kubeadm 创建集群
 
-## q129 · howto · [ ] confirmed
+## q129 · howto · [x] confirmed
 怎么在集群里部署 Konnectivity 服务，让 API 服务器通过它访问节点？
 - 2 tasks/extend-kubernetes/setup-konnectivity.md 设置 Konnectivity 服务
 - 1 concepts/architecture/control-plane-node-communication.md 节点与控制面之间的通信
 
-## q130 · identifier · [ ] confirmed
+## q130 · identifier · [x] confirmed
 怎么给 resourceclaims/status 子资源配置 RBAC，让 DRA 驱动只能更新自己所在节点上的申领状态？
 - 2 concepts/security/hardening-guide/dynamic-resource-allocation.md 强化指南 - 动态资源分配
 - 2 tasks/administer-cluster/hardening-dra.md 在集群中强化动态资源分配（DRA）
 - 1 reference/access-authn-authz/rbac.md 使用 RBAC 鉴权
 
-## q131 · troubleshoot · [ ] confirmed
+## q131 · troubleshoot · [x] confirmed
 给 kubeadm 集群加新节点时，kubeadm join 报令牌无效，原来的加入令牌过期了怎么办？
 - 2 tasks/administer-cluster/kubeadm/adding-linux-nodes.md 添加 Linux 工作节点
 - 2 tasks/administer-cluster/kubeadm/adding-windows-nodes.md 添加 Windows 工作节点
 - 1 reference/setup-tools/kubeadm/kubeadm-token.md kubeadm token
 
-## q132 · paraphrase · [ ] confirmed
+## q132 · paraphrase · [x] confirmed
 不装 kubectl，能不能直接用 curl 之类的工具调用集群的 API？
 - 2 tasks/administer-cluster/access-cluster-api.md 使用 Kubernetes API 访问集群
 - 2 tasks/access-application-cluster/access-cluster.md 访问集群
 - 1 reference/using-api/client-libraries.md 客户端库
 
-## q133 · term · [ ] confirmed
+## q133 · term · [x] confirmed
 kubelet 的内存管理器（Memory Manager）是做什么的，它的 Static 策略怎么分配内存？
 - 2 tasks/administer-cluster/memory-manager.md 控制节点上的内存管理策略
 - 1 concepts/resource-management/resource-managers.md 资源管理器
 - 1 concepts/policy/node-resource-managers.md 节点资源管理器
 - 1 tasks/administer-cluster/topology-manager.md 控制节点上的拓扑管理策略
 
-## q134 · identifier · [ ] confirmed
+## q134 · identifier · [x] confirmed
 kubectl get 的 --field-selector 怎么写，能按哪些字段筛选，比如只看 Running 的 Pod？
 - 2 concepts/overview/working-with-objects/field-selectors.md 字段选择算符
 - 1 concepts/overview/working-with-objects/labels.md 标签和选择算符
 - 1 reference/kubectl/quick-reference.md kubectl 快速参考
 
-## q135 · howto · [ ] confirmed
+## q135 · howto · [x] confirmed
 用 kubeadm 搭的集群里，Windows 工作节点要怎么升级？
 - 2 tasks/administer-cluster/kubeadm/upgrading-windows-nodes.md 升级 Windows 节点
 - 1 tasks/administer-cluster/kubeadm/kubeadm-upgrade.md 升级 kubeadm 集群
 
-## q136 · troubleshoot · [ ] confirmed
+## q136 · troubleshoot · [x] confirmed
 在 Mac 上照着教程开启了 kubectl 的 bash 自动补全，按 Tab 却没有反应，怎么回事？
 - 2 tasks/tools/included/optional-kubectl-configs-bash-mac.md macOS 系统上的 bash 自动补全
 - 2 tasks/tools/install-kubectl-macos.md 在 macOS 系统上安装和设置 kubectl
 
-## q137 · troubleshoot · [ ] confirmed
+## q137 · troubleshoot · [x] confirmed
 Pod 调度到节点后一直卡在等待卷挂接，那台节点上已经挂了很多云盘，是不是有数量上限？
 - 2 concepts/storage/storage-limits.md 特定于节点的卷数限制
 
-## q138 · troubleshoot · [ ] confirmed
+## q138 · troubleshoot · [x] confirmed
 集群升级后原来的 PodSecurityPolicy 不起作用了，现在该用什么来替代？
 - 2 concepts/security/pod-security-policy.md Pod 安全策略
 - 2 tasks/configure-pod-container/migrate-from-psp.md 从 PodSecurityPolicy 迁移到内置的 PodSecurity 准入控制器
 - 1 concepts/security/pod-security-admission.md Pod 安全性准入
 - 1 reference/using-api/deprecation-guide.md 已弃用 API 的迁移指南
 
-## q139 · term · [ ] confirmed
+## q139 · term · [x] confirmed
 调度策略里的 predicates 和 priorities 现在还能用吗，被什么取代了？
 - 2 reference/scheduling/policies.md 调度策略
 - 1 reference/scheduling/config.md 调度器配置
 - 1 concepts/scheduling-eviction/kube-scheduler.md Kubernetes 调度器
 
-## q140 · paraphrase · [ ] confirmed
+## q140 · paraphrase · [x] confirmed
 用 DRA 分配设备时，描述“有哪些设备”“设备分成哪几类”和“Pod 要哪种设备”的分别是哪些 API 对象？
 - 2 concepts/resource-management/dynamic-resource-allocation/dra-api.md DRA API 对象
 - 1 concepts/resource-management/dynamic-resource-allocation/_index.md 动态资源分配
 - 1 tasks/configure-pod-container/assign-resources/allocate-devices-dra.md 使用 DRA 为工作负载分配设备
 
-## q141 · identifier · [ ] confirmed
+## q141 · identifier · [x] confirmed
 怎么打开 EventedPLEG 特性，让 kubelet 改用 CRI 事件而不是轮询来获取容器状态？
 - 2 tasks/administer-cluster/switch-to-evented-pleg.md 从轮询切换为基于 CRI 事件的更新来获取容器状态
 - 1 reference/command-line-tools-reference/feature-gates/EventedPLEG.md EventedPLEG
@@ -964,7 +972,7 @@ Windows 节点上没有 cgroup，Kubernetes 是怎么限制容器能用多少内
 - 2 concepts/configuration/windows-resource-management.md Windows 节点的资源管理
 - 1 concepts/windows/intro.md Kubernetes 中的 Windows 容器
 
-## q143 · howto · [ ] confirmed
+## q143 · howto · [x] confirmed
 一个环境变量的值想用另外几个环境变量拼出来，在 Pod 的配置里怎么写？
 - 2 tasks/inject-data-application/define-interdependent-environment-variables.md 定义相互依赖的环境变量
 - 1 tasks/inject-data-application/define-environment-variable-container.md 为容器设置环境变量
@@ -975,13 +983,13 @@ Windows 节点上没有 cgroup，Kubernetes 是怎么限制容器能用多少内
 - 1 concepts/workloads/controllers/deployment.md Deployments
 - 1 concepts/services-networking/service.md 服务（Service）
 
-## q145 · troubleshoot · [ ] confirmed
+## q145 · troubleshoot · [x] confirmed
 删掉一个 Deployment 以后，它创建的 ReplicaSet 和 Pod 却还留着，这是怎么回事？
 - 2 tasks/administer-cluster/use-cascading-deletion.md 在集群中使用级联删除
 - 2 concepts/architecture/garbage-collection.md 垃圾收集
 - 1 concepts/overview/working-with-objects/owners-dependents.md 属主与附属
 
-## q146 · term · [ ] confirmed
+## q146 · term · [x] confirmed
 kubelet 的拓扑管理器、CPU 管理器、内存管理器和设备管理器各自负责什么？
 - 2 concepts/resource-management/resource-managers.md 资源管理器
 - 1 concepts/policy/node-resource-managers.md 节点资源管理器
@@ -989,79 +997,79 @@ kubelet 的拓扑管理器、CPU 管理器、内存管理器和设备管理器�
 - 1 tasks/administer-cluster/cpu-management-policies.md 控制节点上的 CPU 管理策略
 - 1 tasks/administer-cluster/memory-manager.md 控制节点上的内存管理策略
 
-## q147 · howto · [ ] confirmed
+## q147 · howto · [x] confirmed
 怎么在应用容器启动之前，先用一个 Init 容器把网页文件下载到共享卷里？
 - 2 tasks/configure-pod-container/configure-pod-initialization.md 配置 Pod 初始化
 - 1 concepts/workloads/pods/init-containers.md Init 容器
 - 1 tasks/access-application-cluster/communicate-containers-same-pod-shared-volume.md 同 Pod 内的容器使用共享卷通信
 
-## q148 · paraphrase · [ ] confirmed
+## q148 · paraphrase · [x] confirmed
 有个缓存服务只该跑在装了固态硬盘的机器上，而且每台这样的机器都要跑一份，怎么部署？
 - 2 tasks/manage-daemon/pods-some-nodes.md 仅在某些节点上运行 Pod
 - 2 concepts/workloads/controllers/daemonset.md DaemonSet
 - 1 concepts/scheduling-eviction/assign-pod-node.md 将 Pod 指派给节点
 
-## q149 · identifier · [ ] confirmed
+## q149 · identifier · [x] confirmed
 安装 DRA 驱动之后，怎么用 kubectl get resourceslices 确认驱动已经把设备发布出来了？
 - 2 tutorials/cluster-management/install-use-dra.md 安装驱动并使用 DRA 来分配设备
 - 1 tasks/configure-pod-container/assign-resources/set-up-dra-cluster.md 在集群中安装 DRA
 - 1 tasks/configure-pod-container/assign-resources/allocate-devices-dra.md 使用 DRA 为工作负载分配设备
 - 1 concepts/resource-management/dynamic-resource-allocation/dra-api.md DRA API 对象
 
-## q150 · paraphrase · [ ] confirmed
+## q150 · paraphrase · [x] confirmed
 集群准备上线了，安全方面有哪些事项需要逐项核对？
 - 2 concepts/security/security-checklist.md 安全检查清单
 - 1 tasks/administer-cluster/securing-a-cluster.md 保护集群
 - 1 concepts/security/application-security-checklist.md 应用安全检查清单
 
-## q151 · troubleshoot · [ ] confirmed
+## q151 · troubleshoot · [x] confirmed
 Pod 被驱逐了，事件里说是临时存储（ephemeral-storage）用量超过了限制，这是怎么回事？
 - 2 concepts/storage/ephemeral-storage.md 本地临时存储
 - 1 concepts/configuration/manage-resources-containers.md 为 Pod 和容器管理资源
 - 1 concepts/scheduling-eviction/node-pressure-eviction.md 节点压力驱逐
 
-## q152 · term · [ ] confirmed
+## q152 · term · [x] confirmed
 EndpointSlice 是什么，它和 Service 是什么关系？
 - 2 concepts/services-networking/endpoint-slices.md EndpointSlice
 - 1 reference/glossary/endpoint-slice.md EndpointSlice
 - 1 concepts/services-networking/service.md 服务（Service）
 
-## q153 · identifier · [ ] confirmed
+## q153 · identifier · [x] confirmed
 怎么用 DRA 的设备污点（DeviceTaintRule）把一块出故障的设备隔离出去？
 - 2 concepts/resource-management/dynamic-resource-allocation/device-taints.md 设备污点与容忍度
 - 1 concepts/scheduling-eviction/taint-and-toleration.md 污点和容忍度
 
-## q154 · howto · [ ] confirmed
+## q154 · howto · [x] confirmed
 怎么让 API 服务器连接 kubelet 时校验 kubelet 的服务证书？
 - 2 concepts/architecture/control-plane-node-communication.md 节点与控制面之间的通信
 - 1 reference/access-authn-authz/kubelet-authn-authz.md kubelet 认证/鉴权
 
-## q155 · troubleshoot · [ ] confirmed
+## q155 · troubleshoot · [x] confirmed
 节点上的系统进程和 kubelet 被 Pod 挤得没有资源，节点变得很不稳定，怎么给它们预留资源？
 - 2 tasks/administer-cluster/reserve-compute-resources.md 为系统守护进程预留计算资源
 - 1 concepts/scheduling-eviction/node-pressure-eviction.md 节点压力驱逐
 
-## q156 · identifier · [ ] confirmed
+## q156 · identifier · [x] confirmed
 怎么用 kubectl rollout history 和 kubectl rollout undo 把 DaemonSet 回滚到某个历史版本？
 - 2 tasks/manage-daemon/rollback-daemon-set.md 对 DaemonSet 执行回滚
 - 1 tasks/manage-daemon/update-daemon-set.md 对 DaemonSet 执行滚动更新
 
-## q157 · term · [ ] confirmed
+## q157 · term · [x] confirmed
 什么是节点自注册，kubelet 是怎么把所在的机器注册成集群节点的？
 - 2 concepts/architecture/nodes.md 节点
 
-## q158 · paraphrase · [ ] confirmed
+## q158 · paraphrase · [x] confirmed
 给 Pod 的安全要求分成宽松、基本、严格三档，每一档具体禁止了哪些设置？
 - 2 concepts/security/pod-security-standards.md Pod 安全性标准
 - 1 concepts/security/pod-security-admission.md Pod 安全性准入
 
-## q159 · troubleshoot · [ ] confirmed
+## q159 · troubleshoot · [x] confirmed
 节点失联后，上面 StatefulSet 的 Pod 一直卡在 Terminating 或 Unknown 状态，怎么处理？
 - 2 tasks/run-application/force-delete-stateful-set-pod.md 强制删除 StatefulSet 中的 Pod
 - 1 tasks/run-application/delete-stateful-set.md 删除 StatefulSet
 - 1 concepts/workloads/pods/pod-lifecycle.md Pod 的生命周期
 
-## q160 · howto · [ ] confirmed
+## q160 · howto · [x] confirmed
 怎么给 Pod 开启用户命名空间，让容器里的 root 用户在宿主机上没有特权？
 - 2 tasks/configure-pod-container/user-namespaces.md 为 Pod 配置 user 名字空间
 - 1 concepts/workloads/pods/user-namespaces.md 用户命名空间
