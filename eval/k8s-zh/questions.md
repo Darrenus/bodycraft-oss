@@ -1685,7 +1685,16 @@ running bodycraft. The drawn page is graded 2 in its question, and pages that in
 are graded as a reader sees them. Review follows the rules above, and a question dropped in
 review is not replaced, so the review cannot steer which pages the batch covers.
 
-**Review record.** Not reviewed yet.
+**Review record.** Reviewed by the repository owner on 2026-12-10; the ticks were committed
+together with the drafts (`19aaed1`), all but one. All 150 questions were confirmed, with
+every drafted judgement accepted unchanged, including the six questions the draw log flagged
+as possibly a need already asked (q309, q339, q362, q372, q408, and q405 on the page whose
+provider list is a generated table); all were kept. q395 was left unticked in that commit by
+oversight and was ticked afterwards, before anything ran on batch 5. As for the earlier
+batches, the labels are the drafting model's reading of the pages as checked by one person.
+The confirmed labels were then frozen and every batch-5 question was put in the held-out half
+with `bodycraft split --extend split-4.json --into heldout` (`split-5.json`), which kept every
+earlier question in the half it was in.
 
 ## q261 · howto · [x] confirmed
 怎么在集群里启用动态资源分配（DRA），装好设备驱动并创建 DeviceClass？
@@ -2355,7 +2364,7 @@ Kubernetes 官方支持哪些语言的客户端库，比如 Go 的 client-go 和
 - 2 reference/using-api/client-libraries.md 客户端库
 - 1 reference/using-api/_index.md API 概述
 
-## q395 · howto · [ ] confirmed
+## q395 · howto · [x] confirmed
 怎么把一个 OCI 镜像里的内容当作只读卷挂进 Pod 里使用？
 - 2 tasks/configure-pod-container/image-volumes.md Pod 使用镜像卷
 - 1 concepts/storage/volumes.md 卷
